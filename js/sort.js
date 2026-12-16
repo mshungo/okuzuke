@@ -12,6 +12,9 @@ export function kindOf(lines) {
   return n >= 2 || (n === 1 && /ISBN/i.test(t)) ? 'page' : 'cover';
 }
 
+// 読む前の見当。白い紙に小さな字が並んでいれば奥付、そうでなければ書影
+export const guessKind = ({ count, em, colour }) => (count >= 20 && em < 0.022 && colour < 14 ? 'page' : 'cover');
+
 // 短いほうの文字の並びが、長いほうにどれだけ出てくるか（0〜1）。短すぎるときは判断しない
 export function overlap(a, b) {
   const n = cjkRatio(a) > 0.3 ? 2 : 4; // 欧文は二字の並びだと偶然に重なりやすい
@@ -29,14 +32,14 @@ const isbnOf = (p) => { const s = p.code || findIsbn(textOf(p)); return s ? to13
 // 撮った順に見て、どの本の写真かを決める。join は人が決めた切れ目（new＝ここから別の本、same＝前と同じ本）
 export function group(photos) {
   const books = [];
-  for (const p of photos) {
-    const g = books.at(-1);
+  for (const [i, p] of photos.entries()) {
+    const g = books.at(-1), next = photos[i + 1];
     if (p.join) { if (g && p.join === 'same') g.push(p); else books.push([p]); continue; }
     const isbn = isbnOf(p);
     const near = [...books].reverse(); // 近い本から順に当たる
     const home = (isbn && near.find((b) => b.some((q) => isbnOf(q) === isbn))) // 離れて撮っても、ISBN が同じなら同じ本
       || near.find((b) => !differs(p, b) && alike(p, b)) // 文字がよく重なる本
-      || (g && follows(p, g, books) && g);
+      || (g && !leads(p, next, g) && follows(p, g, books) && g);
     if (home) home.push(p); else books.push([p]);
   }
   return books;
@@ -44,10 +47,14 @@ export function group(photos) {
 // 奥付どうしは決まり文句や出版社名だけでも四割ほど重なるので、撮り直しと言えるほど似ているときだけ同じ本とする
 const alike = (p, g) => g.some((q) => overlap(textOf(p), textOf(q)) > (p.kind === q.kind ? 0.6 : 0.35));
 const differs = (p, g) => { const mine = isbnOf(p), theirs = g.map(isbnOf).filter(Boolean); return !!mine && theirs.length > 0 && !theirs.includes(mine); };
+// 「書影、バーコード、書影、バーコード」と撮っているとき、次のバーコードのすぐ前の、まだ読んでいない写真は次の本のもの
+const leads = (p, next, g) => p.todo && next?.code && g[0].kind !== 'code' && g.some((q) => q.code) && !g.some((q) => isbnOf(q) === isbnOf(next));
 // 手がかりがないときは、撮った順で決める
 function follows(p, g, books) {
   if (differs(p, g)) return false;
   const has = (k) => g.some((q) => q.kind === k);
+  // まだ字を読んでいない「奥付」が二枚続いたら、一枚目は白っぽい書影かもしれないので、ひとまず一緒にしておく
+  if (p.todo && p.kind === 'page' && g.length === 1 && g[0].kind === 'page' && g[0].todo) return true;
   if (has(p.kind)) return false; // 同じ種類がもう一枚で、文字も似ていなければ次の本
   // 奥付やバーコードのあとの書影。いつも書影から撮っているなら次の本、そうでなければ同じ本
   if (p.kind === 'cover' && g.some((q) => q.kind === 'page' && (overlap(textOf(p), textOf(q)) ?? 1) < 0.05)) return false;

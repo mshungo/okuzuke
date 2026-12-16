@@ -1,5 +1,5 @@
 // 認識の部品（vendor）は一度取ったら使い回し、アプリ本体は毎回新しいものを確かめる（no-cache。新旧の部品が混ざらないように）
-const CACHE = 'okuzuke-6';
+const CACHE = 'okuzuke-7';
 const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'icon-192.png',
   ...['app', 'reader', 'parse', 'sort', 'lines', 'image', 'catalog', 'zotero', 'ris', 'store', 'prep.worker'].map((n) => `js/${n}.js`),
   'vendor/spark-md5.min.js', 'vendor/zxing/zxing-reader.js', 'vendor/zxing/zxing_reader.wasm',

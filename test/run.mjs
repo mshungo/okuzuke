@@ -1,10 +1,10 @@
 // パーサのテスト。node test/run.mjs
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { parseBook, parseCover, findIsbn, isbnOk, to13, yearOf, splitName } from '../js/parse.js';
+import { parseBook, parseCover, findIsbn, isbnOk, to13, to10, yearOf, splitName } from '../js/parse.js';
 import { kindOf, group } from '../js/sort.js';
 import { toRis } from '../js/ris.js';
-import { merge, alike } from '../js/catalog.js';
+import { merge, alike, bdPeople } from '../js/catalog.js';
 
 const load = (n) => JSON.parse(fs.readFileSync(new URL(`./fixtures/${n}.json`, import.meta.url)));
 const read = (n, cover) => { const p = load(n); return parseBook(p.lines, cover ? load(cover).lines : [], p.vertical); };
@@ -27,6 +27,15 @@ for (const [n, cover, title, who, publisher, date, isbn] of cases) {
   assert.equal(f.ISBN ? to13(f.ISBN) : '', isbn, n);
 }
 
+// openBD の人名と役割
+const bd = (...l) => bdPeople(l.map(([n, r]) => ({ PersonName: { content: n }, ContributorRole: r ? [r] : [] })));
+assert.equal(people(bd(['Ｂｅｒｇｓｏｎ，Ｈｅｎｒｉ　Ｌｏｕｉｓ'], ['真方／敬道'])), 'author:Bergson|Henri Louis translator:真方|敬道');
+assert.equal(people(bd(['Ｃ・ライト・ミルズ', 'A01'], ['伊奈 正人', 'B06'])), 'author:ミルズ|C・ライト translator:伊奈|正人');
+assert.equal(people(bd(['阿部, 幸大, 1987-'])), 'author:阿部|幸大');
+assert.ok(bd(['Marty, Éric, 1955-'], ['森井, 良, 1984-']).guessedRoles && !bd(['小沼 純一', 'A01']).guessedRoles);
+assert.equal(to10('9782070360024'), '2070360024');
+assert.equal(to10('978-4-00-003637-5'), '4000036378');
+
 // 種類の見分けと、本ごとのまとめ
 for (const n of ['a_honyaku', 'c_hakusui', 'd_hen', 'b_tate', 'e_fr_page', 'f_en_page', 'g_bunko']) assert.equal(kindOf(load(n).lines), 'page', n);
 assert.equal(kindOf(load('e_fr_cover').lines), 'cover');
@@ -43,6 +52,12 @@ assert.equal(split(art('1'), A, pic('x', 'code', '', '9784560003978'), C), '1a x
 assert.equal(split(art('1'), pic('x', 'code', '', '9784000036375'), A, { ...A, id: 'b' }), '1xab'); // 撮り直した奥付
 const V = { id: 'v', kind: 'cover', lines: [{ text: 'フランス革命の文化的起源' }, { text: 'ロジェ・シャルチエ 松浦義弘訳' }, { text: '岩波書店' }] };
 assert.equal(split(V, art('1'), A, C), 'va 1c'); // 離れた写真も、文字が重なれば集める
+const raw = (id, kind) => ({ id, kind, code: '', lines: [], todo: true }); // 下見だけの写真
+assert.equal(split(raw('1', 'page'), raw('2', 'page'), pic('x', 'code', '', '9784000036375'), raw('3', 'cover'), pic('y', 'code', '', '9784560003978')), '12x 3y');
+const X = pic('x', 'code', '', '9784000036375'), Y = pic('y', 'code', '', '9784560003978');
+assert.equal(split(raw('1', 'cover'), X, raw('2', 'page'), Y), '1x 2y'); // 書影、バーコードの順
+assert.equal(split(X, raw('1', 'cover'), Y, raw('2', 'cover')), 'x1 y2'); // バーコード、書影の順
+assert.equal(split(raw('1', 'cover'), X, raw('2', 'page'), raw('3', 'cover'), Y), '1x2 3y');
 assert.equal(split(T, C), 't c'); // 同じ出版社でも、別の本の奥付は混ぜない
 assert.equal(split(art('1'), A, art('2'), C, pic('x', 'code', '', '9784000036375')), '1ax 2c'); // ISBN が同じでも集める
 assert.equal(split(art('1'), { ...A, join: 'new' }, { ...C, join: 'same' }), '1 ac'); // 人の決めた切れ目が勝つ

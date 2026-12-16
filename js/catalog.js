@@ -1,13 +1,14 @@
 // 奥付で足りなかったときだけ、ISBN を公開の図書館目録に照らす。送るのは ISBN だけ。鍵は要らない。
-import { isbnGroup, to13, westernName } from './parse.js';
+import { isbnGroup, to13, to10, splitName, westernName } from './parse.js';
 import { CJK } from './lines.js';
 
 const get = async (url, type) => {
   let r;
   for (let i = 0; i < 3; i++) { // 目録は混むと断ったり黙ったりするので、少し待って頼み直す
-    if (i) await new Promise((ok) => setTimeout(ok, 1200 * i));
-    r = await fetch(url, { signal: AbortSignal.timeout(12000) }).catch(() => null);
-    if (r?.ok || r?.status === 404) break;
+    if (i) await new Promise((ok) => setTimeout(ok, 800 * i));
+    const t = Date.now();
+    r = await fetch(url, { signal: AbortSignal.timeout(15000) }).catch(() => null);
+    if (r?.ok || r?.status === 404 || Date.now() - t > 10000) break;
   }
   if (!r) throw new Error('つながりません');
   if (!r.ok) throw new Error(r.status);
@@ -36,24 +37,36 @@ async function ndl(isbn) {
   const vol = all('dcndl:volume')[0] || '';
   return { source: '国立国会図書館サーチ', title: all('dc:title')[0] + (vol && !/^\d+$/.test(vol) ? ' ' + vol : ''), volume: /^\d+$/.test(vol) ? vol : '', creators, publisher: all('dc:publisher')[0] || '', date: year(all('dcterms:issued')[0] || all('dc:date')[0]), series: series[0] || '', seriesNumber: series[1] || '', edition: all('dcndl:edition')[0] || '', numPages: ((all('dc:extent')[0] || '').match(/(\d+)\s*p/) || [])[1] || '' };
 }
+// openBD の人名。「阿部, 幸大, 1987-」「Ｂｅｒｇｓｏｎ，Ｈｅｎｒｉ」「真方／敬道」「伊奈 正人」「C・ライト・ミルズ」と、形がまちまち
+export function bdPeople(list) {
+  const coded = list.some((c) => c.ContributorRole?.length);
+  let foreign = false;
+  const creators = list.map((c) => {
+    const p = (c.PersonName?.content || '').normalize('NFKC').split(/\s*[,\/]\s*/).filter((x) => x && !/\d/.test(x));
+    if (!p.length) return null;
+    const { guessed, ...n } = p.length > 1 ? { lastName: p[0], firstName: p[1] } : splitName(p[0]) || { name: p[0] };
+    const role = c.ContributorRole?.[0] || '', japanese = /[\p{Script=Han}\p{Script=Hiragana}]/u.test(p.join(''));
+    // 役割の書かれていない本は、外国の著者のあとに並ぶ日本の名前を訳者とみる
+    const type = role ? (role === 'B06' ? 'translator' : role[0] === 'B' ? 'editor' : 'author') : foreign && japanese ? 'translator' : 'author';
+    if (!japanese) foreign = true;
+    return { creatorType: type, ...n };
+  }).filter(Boolean);
+  return { creators, guessedRoles: !coded && creators.length > 1 };
+}
 async function openbd(isbn) {
   const d = (await get(`https://api.openbd.jp/v1/get?isbn=${to13(isbn)}`, 'json'))[0];
   if (!d) return null;
   const s = d.summary;
-  const creators = (s.author || '').split(/\s+/).filter(Boolean).map((a) => {
-    const [n, role = ''] = a.split('／');
-    return { creatorType: /訳/.test(role) ? 'translator' : /編|監修/.test(role) ? 'editor' : 'author', ...heading(n) };
-  });
-  return { source: 'openBD', title: s.title, volume: s.volume || '', creators, publisher: s.publisher, date: year(s.pubdate), series: s.series || '' };
+  return { source: 'openBD', title: s.title, volume: s.volume && !s.series ? s.volume : '', ...bdPeople(d.onix?.DescriptiveDetail?.Contributor || []), publisher: s.publisher, date: year(s.pubdate), series: (s.series || '').replace(/^\[|\]$/g, ''), seriesNumber: s.series ? s.volume || '' : '' };
 }
 async function bnf(isbn) {
   const ask = async (n) => {
     const x = await get(`https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&recordSchema=unimarcXchange&maximumRecords=1&query=${encodeURIComponent(`bib.isbn all "${n}"`)}`);
     return [...x.getElementsByTagName('*')].filter((e) => e.localName === 'datafield');
   };
-  const t13 = to13(isbn), t10 = isbn.replace(/-/g, '');
+  const t13 = to13(isbn), t10 = to10(isbn);
   let f = await ask(t13);
-  if (!f.length && t10 !== t13) f = await ask(t10);
+  if (!f.length && t10) f = await ask(t10); // 2007年より前の本は10桁で載っている
   if (!f.length) return null;
   const sub = (tag, code) => f.filter((e) => e.getAttribute('tag') === tag).map((e) => [...e.children].filter((c) => c.getAttribute('code') === code).map((c) => c.textContent.trim()));
   const one = (tags, code) => { for (const t of tags) { const v = sub(t, code).flat()[0]; if (v) return v.replace(/^\[|\]$/g, ''); } return ''; };
@@ -72,15 +85,23 @@ async function openLibrary(isbn) {
   return { source: 'Open Library', title: d.title + (d.subtitle ? ' : ' + d.subtitle : ''), creators: (d.authors || []).map((a) => ({ creatorType: 'author', ...westernName(a.name) })), publisher: d.publishers?.[0]?.name || '', place: d.publish_places?.[0]?.name || '', date: year(d.publish_date), numPages: String(d.number_of_pages || '') };
 }
 
+// 国会図書館は、初めて聞かれた本だと十秒ほどかかり、続けて聞くと断る。すぐ返る openBD を先にし、載っていない本だけ一冊ずつ聞く
+let queue = Promise.resolve();
+const ndlInTurn = (isbn) => { const r = queue.then(() => ndl(isbn)); queue = r.catch(() => {}); return r; };
+
 export async function lookup(isbn) {
   const g = isbnGroup(isbn);
-  const order = g === '4' ? [ndl, openbd] : g === '2' ? [bnf, openLibrary] : [openLibrary, bnf];
   let failed = 0;
-  for (const f of order) {
-    try { const r = await f(isbn); if (r?.title) return r; } catch { failed++; }
+  const ask = (f) => f(isbn).then((r) => (r?.title ? r : null), () => { failed++; return null; });
+  let rec;
+  if (g === '4') rec = (await ask(openbd)) || (await ask(ndlInTurn));
+  else {
+    // 二か所に同時に聞き、詳しいほうを二秒半だけ待つ
+    const [first, second] = (g === '2' ? [bnf, openLibrary] : [openLibrary, bnf]).map(ask);
+    rec = (await Promise.race([first, new Promise((ok) => setTimeout(ok, 2500))])) || (await second) || (await first);
   }
-  if (failed) throw new Error('目録につながりませんでした'); // 「載っていない」とは区別する
-  return null;
+  if (!rec && failed) throw new Error('目録につながりませんでした'); // 「載っていない」とは区別する
+  return rec;
 }
 
 /* ---------- 照らし合わせ ---------- */
@@ -109,7 +130,7 @@ export function merge(f, d, rec) {
   for (const k of ['publisher', 'date']) if ((!f[k] || d[k]) && rec[k]) { out[k] = rec[k]; delete left[k]; }
   for (const k of ['place', 'series', 'seriesNumber', 'edition', 'numPages', 'volume']) if (!out[k] && rec[k]) out[k] = rec[k];
   if (!out.language && rec.language) out.language = rec.language;
-  if ((!f.creators.length || d.creators) && rec.creators.length) { out.creators = rec.creators.map((c) => ({ ...c })); delete left.creators; delete left.names; }
+  if ((!f.creators.length || d.creators) && rec.creators.length) { out.creators = rec.creators.map((c) => ({ ...c })); delete left.creators; delete left.names; if (rec.guessedRoles) left.roles = '著者と訳者・編者の別は推定です'; }
   else if (d.names) {
     out.creators = out.creators.map((c) => {
       if (!c.guessed) return c;

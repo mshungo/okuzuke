@@ -14,6 +14,14 @@ export function to13(s) {
   const b = '978' + d.slice(0, 9);
   return b + ((10 - ([...b].reduce((n, c, i) => n + +c * (i % 2 ? 3 : 1), 0) % 10)) % 10);
 }
+// 978 で始まる番号を十桁に直す。直せなければ空
+export function to10(s) {
+  const d = s.replace(/[^\dX]/gi, '').toUpperCase();
+  if (d.length === 10) return d;
+  if (!d.startsWith('978')) return '';
+  const b = d.slice(3, 12), n = (11 - ([...b].reduce((t, c, i) => t + +c * (10 - i), 0) % 11)) % 11;
+  return b + (n === 10 ? 'X' : n);
+}
 export function findIsbn(text) {
   const t = text.normalize('NFKC').replace(/[‐-―−ー一]/g, '-');
   const found = [];
@@ -75,7 +83,7 @@ export function westernName(s) {
   return { lastName: w.at(-1), firstName: w.slice(0, -1).join(' '), guessed: false };
 }
 function splitPeople(v) {
-  v = v.replace(/[(（［\[][^)）］\]]*[)）］\]]?/g, ' ').replace(/\s+/g, ' ').trim();
+  v = v.replace(/[(（［\[][^)）］\]]*[)）］\]]?/g, ' ').replace(/[<>|_~]/g, ' ').replace(/\s+/g, ' ').trim();
   const out = [];
   for (const part of v.split(/[、,，／\/&＆]|(?:ほか|他)$/)) {
     const bits = part.split('・').map((x) => x.trim()).filter(Boolean);

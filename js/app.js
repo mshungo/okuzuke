@@ -1,4 +1,4 @@
-import { readBook, readPhoto, assemble, shrink, turn } from './reader.js';
+import { readBook, readPhoto, glance, warm, upright, assemble, shrink, turn } from './reader.js';
 import { group } from './sort.js';
 import { doubts } from './parse.js';
 import { lookup, merge } from './catalog.js';
@@ -16,7 +16,7 @@ const setCover = (b, blob) => { if (b.cover === blob) return; b.cover = blob; if
 const urlOf = (b) => { if (!b.cover) return ''; if (!urls.has(b.id)) urls.set(b.id, URL.createObjectURL(b.cover)); return urls.get(b.id); };
 
 /* ---------- 撮影。何の写真かは問わずに受け取り、読んでから種類と本ごとに分ける ---------- */
-// 写真 { id, tray, at, photo, kind, code, lines, vertical, join, todo, error }。画面を閉じても残るよう、一枚ずつ端末に置く
+// 写真 { id, tray, at, photo, kind, code, rec, lines, vertical, join, fixed, todo, error }。todo は、まだ字を読んでいない印。画面を閉じても残るよう、一枚ずつ端末に置く
 let tray = [], picked = '';
 const KIND = { cover: '書影', page: '奥付', code: 'バーコード' };
 const shotUrls = new Map();
@@ -30,6 +30,7 @@ async function forget(p) {
   await store.del(p.id).catch(() => {});
 }
 
+$('#shot').onclick = warm;
 let shots = Promise.resolve(), coming = 0; // 続けて入れても、入れた順に受け取る
 $('#shot').onchange = (e) => {
   const files = [...e.target.files].sort((a, b) => a.lastModified - b.lastModified); // まとめて選んだ写真は撮った順に並べる
@@ -38,40 +39,65 @@ $('#shot').onchange = (e) => {
   for (const f of files) {
     $('#say').textContent = '写真を受け取っています';
     shots = shots.then(async () => {
-      const p = { id: newToken(), tray: true, at: Math.max(Date.now(), (tray.at(-1)?.at || 0) + 1), photo: await shrink(f, 3000, 0.9), kind: '', todo: true };
+      const p = { id: newToken(), tray: true, at: 0, ...(await glance(f)) };
+      p.at = Math.max(Date.now(), (tray.at(-1)?.at || 0) + 1);
       tray.push(p);
-      await keepShot(p);
+      askRecord(p);
+      keepShot(p);
       if (!--coming) $('#say').textContent = '';
     }).catch((err) => { coming--; $('#say').textContent = err.message; }).then(() => { drawTray(); sortShots(); });
   }
 };
 
+// バーコードの番号で目録を引く。rec は、見つかれば書誌、載っていなければ null、まだ聞けていなければ undefined
+const asking = new Set(), slow = new Set(); // slow は、返事が遅いので待つのをやめたもの
+const pending = (p) => asking.has(p.id) && !slow.has(p.id);
+async function askRecord(p) {
+  if (p.kind !== 'code' || !p.code || p.rec !== undefined || asking.has(p.id) || prefs.lookup === 'never') return;
+  asking.add(p.id);
+  const timer = setTimeout(() => { slow.add(p.id); drawTray(); sortShots(); }, 2500);
+  const code = p.code;
+  try { const rec = await lookup(code); if (p.code === code) p.rec = rec; } catch { /* 圏外。進めた先の一覧で、あとから調べ直す */ }
+  clearTimeout(timer); asking.delete(p.id); slow.delete(p.id);
+  if (!tray.includes(p)) return;
+  await keepShot(p);
+  drawTray();
+  sortShots();
+}
+const recordOf = (g) => g.find((p) => p.rec)?.rec;
+const settled = (g) => !!recordOf(g) || !g.some((p) => p.todo || pending(p)); // 目録で分かった本は、写真の字を読むのを待たない
+
+// 字を読まずに進める本で書影が見当たらなければ、奥付と見込んだ一枚目を書影とみておく。違えば向きを直すときに分かる
+const likelyCover = (g) => (recordOf(g) && !g.some((p) => p.kind === 'cover') && g.find((p) => p.todo && !p.fixed)) || null;
+
 let sorting = false;
 async function sortShots() {
   if (sorting) return;
   sorting = true;
-  let p;
-  while ((p = tray.find((x) => x.todo))) {
-    const want = p.kind;
-    try {
-      const r = await readPhoto(p.photo, want);
-      if (p.kind !== want) continue; // 読んでいる間に種類を直された
-      Object.assign(p, r, { todo: false, error: '' });
-    } catch (err) {
-      Object.assign(p, { kind: want || 'cover', lines: p.lines || [], todo: false, error: err.message });
-    }
-    if (!tray.includes(p)) continue; // 読んでいる間に消された
+  for (;;) {
+    const gs = group(tray), todo = (l) => l.flat().find((p) => p.todo);
+    // 書誌がまだ分からない本から読む。分かった本の写真は、手のすいたときに種類と向きを確かめる
+    const p = todo(gs.filter((g) => !settled(g) && !g.some(pending))) // 目録の返事しだいで読まずに済むので、少し待つ
+      || todo(gs.filter(settled));
+    if (!p) break;
+    const kind = p.fixed ? p.kind : '', was = p.kind;
+    let r;
+    try { r = { ...(await readPhoto(p.photo, { kind, guess: p.kind })), error: '' }; } catch (err) { r = { error: err.message }; }
+    if (p.kind !== was) continue; // 読んでいる間に種類を直された
+    Object.assign(p, r, { todo: false });
+    if (!tray.includes(p)) continue; // 読んでいる間に消されたか、先に進んだ
     await keepShot(p);
     drawTray();
+    askRecord(p);
   }
   sorting = false;
 }
 
 // 人が直したら、ほかの写真のいまの分け方も固めてから動かす
 function freeze() {
-  const gs = group(tray.filter((p) => p.kind));
+  const gs = group(tray);
   gs.forEach((g) => g.forEach((p, i) => { p.join = i ? 'same' : 'new'; }));
-  line([...gs.flat(), ...tray.filter((p) => !p.kind)]);
+  line(gs.flat());
   return gs;
 }
 function line(order) { tray = order; tray.forEach((x, i) => { x.at = Math.max(x.at, (tray[i - 1]?.at || 0) + 1); }); } // 並び順を at にも写す
@@ -90,28 +116,27 @@ async function rearrange(p, how) {
 }
 
 function drawTray() {
-  const known = tray.filter((p) => p.kind), rest = tray.filter((p) => !p.kind), gs = group(known), left = tray.filter((p) => p.todo).length;
+  const gs = group(tray), ready = gs.filter(settled), left = gs.filter((g) => !settled(g)).flat().filter((p) => p.todo || pending(p)).length;
   $('#tray').hidden = !tray.length;
-  const pic = (p) => {
-    const b = el('button', { type: 'button', className: 'photo', id: 'p' + p.id }, el('img', { src: shotUrl(p), alt: '' }), el('span', { textContent: p.todo ? '読み取り中' : KIND[p.kind] }));
-    b.disabled = !p.kind;
+  const pic = (p, _, g) => {
+    const b = el('button', { type: 'button', className: 'photo', id: 'p' + p.id }, el('img', { src: shotUrl(p), alt: '' }), el('span', { textContent: p.todo && !settled(g) ? '読み取り中' : KIND[p === likelyCover(g) ? 'cover' : p.kind] }));
     b.setAttribute('aria-expanded', picked === p.id);
     b.onclick = () => { picked = picked === p.id ? '' : p.id; drawTray(); document.getElementById('p' + p.id)?.focus(); };
     return b;
   };
   $('#groups').replaceChildren(...gs.map((g, n) => {
-    const { fields: f } = assemble(g), p = g.find((x) => x.id === picked);
+    const rec = recordOf(g), f = rec ? { title: rec.title } : assemble(g).fields, p = g.find((x) => x.id === picked);
     const li = el('li', {}, el('p', { className: 'guess', textContent: f.ISBN && !g.some((x) => x.kind === 'page') ? `ISBN ${f.ISBN}` : f.title || (f.ISBN ? `ISBN ${f.ISBN}` : '書名はまだ分かりません') }), el('div', { className: 'shots' }, ...g.map(pic)));
     if (p) li.append(fixer(p, g, n, gs.length));
     return li;
-  }), ...(rest.length ? [el('li', {}, el('div', { className: 'shots' }, ...rest.map(pic)))] : []));
-  $('#go').disabled = !!left || !!coming;
-  $('#go').textContent = left ? `読み取っています（あと${left}枚）` : `この分け方で進む（${gs.length}冊）`;
+  }));
+  $('#go').disabled = !ready.length || !!coming; // まとめて選んだ写真は、そろうまで待つ
+  $('#go').textContent = coming ? '写真を受け取っています' : !ready.length ? `読み取っています（あと${left}枚）` : ready.length < gs.length ? `読めた分だけ進む（${ready.length}冊）` : `この分け方で進む（${gs.length}冊）`;
 }
 function fixer(p, g, n, count) {
   const btn = (text, fn, cls = '') => el('button', { type: 'button', textContent: text, className: cls, onclick: fn });
   const kinds = el('div', { className: 'acts' }, ...Object.entries(KIND).map(([k, t]) => {
-    const b = btn(t, () => { if (p.kind === k) return; Object.assign(p, { kind: k, todo: true }); keepShot(p); drawTray(); sortShots(); });
+    const b = btn(t, () => { if (p.kind === k) return; Object.assign(p, { kind: k, fixed: true, todo: true, code: '', rec: undefined }); keepShot(p); drawTray(); sortShots(); });
     b.setAttribute('aria-pressed', p.kind === k);
     return b;
   }));
@@ -127,13 +152,15 @@ function fixer(p, g, n, count) {
 }
 
 $('#go').onclick = async () => {
-  if (coming || tray.some((p) => p.todo)) return;
+  const gs = group(tray).filter(settled);
+  if (!gs.length || coming) return;
   $('#go').disabled = true;
-  const gs = group(tray);
   let at = Date.now();
   for (const g of gs) {
+    const likely = likelyCover(g);
+    if (likely) likely.kind = 'cover';
     const of = (k) => g.filter((p) => p.kind === k).map((p) => p.photo), front = of('cover')[0];
-    const b = { id: newToken(), token: newToken(), at: at++, cover: front ? await shrink(front, 1600) : null, more: of('cover').slice(1), pages: of('page'), codes: of('code'), got: g.map(({ kind, code, lines, vertical }) => ({ kind, code, lines, vertical })), status: 'wait', mode: 'auto' };
+    const b = { id: newToken(), token: newToken(), at: at++, cover: front ? await shrink(front, 1600) : null, more: of('cover').slice(1), pages: of('page'), codes: of('code'), got: g.filter((p) => !p.todo).map(({ kind, code, lines, vertical }) => ({ kind, code, lines, vertical })), rec: recordOf(g) || null, unread: g.some((p) => p.todo), askew: !!g.find((p) => p.kind === 'cover')?.todo, status: 'wait', mode: 'auto' };
     try { await store.put(b); } catch { full(); drawTray(); return; } // 残せなかった本の写真は消さない
     books.unshift(b);
     for (const p of g) await forget(p);
@@ -145,7 +172,7 @@ $('#go').onclick = async () => {
 };
 
 /* ---------- 読み取りから登録まで。一冊ずつ順に進める ---------- */
-const minor = (k) => ['ISBN', 'names', 'lookup'].includes(k); // これだけなら登録を止めない
+const minor = (k) => ['ISBN', 'names', 'roles', 'lookup'].includes(k); // これだけなら登録を止めない
 const blank = () => ({ title: '', creators: [], publisher: '', date: '', place: '', edition: '', series: '', seriesNumber: '', ISBN: '', language: '' });
 let busy = false;
 async function pump() {
@@ -158,23 +185,27 @@ async function pump() {
     try {
       if (!b.got) { // 読み直し。仕分けのときに読んだ結果があれば、それを使う
         const r = await readBook(b, b.mode, say);
-        Object.assign(b, { got: r.got, pages: r.pages });
+        Object.assign(b, { got: r.got, pages: r.pages, more: r.more, unsorted: false });
         setCover(b, r.cover);
       }
       const r = assemble(b.got);
       Object.assign(b, { fields: r.fields, doubts: r.doubts, text: r.text, ask: false });
-      const bare = !b.got.some((p) => p.kind === 'page') && b.got.some((p) => p.code); // 奥付はないがバーコードはある
+      const bare = !b.got.some((p) => p.kind === 'page') && b.got.some((p) => p.code); // 奥付はない（読んでいない）がバーコードはある
       const lacking = Object.keys(b.doubts).some((k) => k !== 'ISBN');
       if (lacking && b.fields.ISBN && prefs.lookup === 'need') {
         say('足りないところを目録で確かめています');
         try {
-          const rec = await lookup(b.fields.ISBN);
+          const rec = b.rec || await lookup(b.fields.ISBN);
           if (rec && bare) { // 書影の文字より、バーコードから引いた目録のほうが確か
             const f = { ...blank(), ISBN: b.fields.ISBN, language: b.fields.language };
             Object.assign(b, merge(f, doubts(f), rec));
           } else if (rec) Object.assign(b, merge(b.fields, b.doubts, rec));
         } catch { b.ask = true; b.doubts.lookup = '目録につながりませんでした。次に開いたときに確かめ直します'; }
       } else if (bare && prefs.lookup === 'never') b.doubts.lookup = 'バーコードから書名を引くには、設定で図書館目録との照合を使うようにしてください';
+      if (b.unread && Object.keys(b.doubts).some((k) => !minor(k))) { // 目録だけでは足りないので、読まずにおいた写真も読む
+        Object.assign(b, { unread: false, askew: false, got: null, unsorted: true, status: 'wait' });
+        continue;
+      }
       if (!b.ask) b.got = null;
       if (b.key) { b.status = 'done'; b.dirty = true; } // 登録済みの本を読み直したとき
       else {
@@ -193,7 +224,13 @@ async function pump() {
     await keep(b);
     render();
   }
+  for (const x of books.filter((y) => y.askew && y.status === 'check')) { // 書誌を全部出してから、書影の向きを直す
+    await straighten(x, (t) => { x.note = t; renderState(x); });
+    x.note = '';
+    render();
+  }
   busy = false;
+  if (books.some((x) => x.status === 'wait')) pump(); // その間に足された本
 }
 
 /* ---------- 送れなかった本は、次に開いたとき、電波が戻ったとき、Zoteroにつないだときに送り直す ---------- */
@@ -254,7 +291,19 @@ async function register(b, say = () => {}, force = false) {
   await attachPhotos(b, say);
 }
 const tags = () => prefs.tags.split(/[,、，]/).map((t) => t.trim()).filter(Boolean);
+// 字を読まずに進めた本の書影は、あとから向きを直す。奥付を取り違えていたら入れ替える
+async function straighten(b, say) {
+  if (!b.askew || !b.cover) return;
+  say('書影の向きを確かめています');
+  try {
+    const r = await upright(b.cover);
+    if (r.kind === 'page') { b.pages.push(r.photo); setCover(b, b.more?.length ? await shrink(b.more.shift(), 1600) : null); } else setCover(b, r.photo);
+  } catch { /* 向きが分からなければ、そのままにする */ }
+  b.askew = false;
+  await keep(b);
+}
 async function attachPhotos(b, say = () => {}) {
+  if (prefs.attach !== 'none') await straighten(b, say);
   b.photosLater = false;
   b.made ??= {};
   const z = zotero(), name = b.fields.title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
@@ -284,7 +333,7 @@ function stateOf(b) {
   if (b.error) return [b.error, true];
   if (b.status === 'hand') return ['手で入れました'];
   if (b.photosLater) return ['登録しました。写真は次に開いたときに添付します'];
-  if (b.status === 'done') return b.dirty ? ['直したところがまだZoteroに入っていません', true] : [b.doubts?.names ? '登録しました。姓と名の切れ目を確かめてください' : '登録しました'];
+  if (b.status === 'done') return b.dirty ? ['直したところがまだZoteroに入っていません', true] : [b.doubts?.names ? '登録しました。姓と名の切れ目を確かめてください' : b.doubts?.roles ? '登録しました。著者と訳者の別を確かめてください' : '登録しました'];
   if (b.same) return ['同じ本がすでにZoteroにあるようです', true];
   if (b.later === 'key') return [prefs.key ? 'Zoteroの鍵が使えません。設定でつなぎ直すと、自動で登録します' : '読み取りました。設定でZoteroにつなぐと、自動で登録します', true];
   if (b.later) return ['いまはZoteroにつながりません。次に開いたときに自動で登録します'];
@@ -401,7 +450,7 @@ function form(b) {
     sel.onchange = l.onchange = n.onchange = () => {
       const a = l.value.trim(), z = n.value.trim();
       f.creators[i] = z ? { creatorType: sel.value, lastName: a, firstName: z } : { creatorType: sel.value, name: a };
-      delete b.doubts.names; delete b.doubts.creators;
+      delete b.doubts.names; delete b.doubts.roles; delete b.doubts.creators;
       touch();
     };
     people.append(el('div', { className: 'person' }, sel, l, n, el('button', { type: 'button', textContent: '削除', onclick: () => { f.creators.splice(i, 1); touch(); render(); } })));
@@ -449,7 +498,7 @@ function form(b) {
 
   if (b.status !== 'trashed' && b.status !== 'hand' && (b.pages?.length || b.cover || b.codes?.length)) {
     const mode = el('select', { ariaLabel: '読み方' }, ...Object.entries({ auto: '自動で見分ける', yoko: '横書き', tate: '縦書き', western: '欧文' }).map(([v, t]) => el('option', { value: v, textContent: t, selected: v === b.mode })));
-    const reread = () => { Object.assign(b, { mode: mode.value, status: 'wait', got: null, ask: false, error: '', same: null, later: '', copied: false }); keep(b); render(); pump(); };
+    const reread = () => { Object.assign(b, { mode: mode.value, status: 'wait', got: null, rec: null, unread: false, askew: false, ask: false, error: '', same: null, later: '', copied: false }); keep(b); render(); pump(); };
     const file = el('input', { type: 'file', accept: 'image/*' });
     file.onchange = async () => {
       if (!file.files[0]) return;
@@ -522,6 +571,8 @@ if (draft) {
   await store.del('draft').catch(() => {});
 }
 for (const b of books) if (b.status === 'reading') b.status = 'wait'; // 途中で閉じた分は読み直す
+for (const p of tray) if (!p.kind) Object.assign(p, { kind: 'page', lines: [] }); // 前の版で読みかけだった写真
+tray.forEach(askRecord);
 drawTray();
 sortShots();
 drawAccount();
