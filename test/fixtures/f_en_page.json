@@ -1,0 +1,115 @@
+{
+ "vertical": false,
+ "lines": [
+  {
+   "text": "© David Evans 2004",
+   "size": 19,
+   "conf": 96,
+   "box": {
+    "x0": 225,
+    "y0": 242,
+    "x1": 463,
+    "y1": 263
+   }
+  },
+  {
+   "text": "All rights reserved.",
+   "size": 18,
+   "conf": 76,
+   "box": {
+    "x0": 221,
+    "y0": 288,
+    "x1": 441,
+    "y1": 315
+   }
+  },
+  {
+   "text": "Published by Editions Rodopi B.V., Amsterdam - New York, NY 2004",
+   "size": 20,
+   "conf": 94,
+   "box": {
+    "x0": 221,
+    "y0": 329,
+    "x1": 1048,
+    "y1": 360
+   }
+  },
+  {
+   "text": "Printed in The Netherlands",
+   "size": 16,
+   "conf": 96,
+   "box": {
+    "x0": 221,
+    "y0": 379,
+    "x1": 532,
+    "y1": 401
+   }
+  },
+  {
+   "text": "Library of Congress Cataloging-in-Publication Data",
+   "size": 16,
+   "conf": 94,
+   "box": {
+    "x0": 219,
+    "y0": 471,
+    "x1": 828,
+    "y1": 499
+   }
+  },
+  {
+   "text": "Evans, David.",
+   "size": 20,
+   "conf": 96,
+   "box": {
+    "x0": 218,
+    "y0": 519,
+    "x1": 378,
+    "y1": 541
+   }
+  },
+  {
+   "text": "Rhythm, illusion and the poetic idea : Baudelaire, Rimbaud, Mallarmé / David Evans.",
+   "size": 18,
+   "conf": 94,
+   "box": {
+    "x0": 218,
+    "y0": 564,
+    "x1": 1235,
+    "y1": 592
+   }
+  },
+  {
+   "text": "p. cm. -- (Faux titre ; no. 254)",
+   "size": 14,
+   "conf": 93,
+   "box": {
+    "x0": 216,
+    "y0": 611,
+    "x1": 564,
+    "y1": 638
+   }
+  },
+  {
+   "text": "Includes bibliographical references and index.",
+   "size": 20,
+   "conf": 94,
+   "box": {
+    "x0": 216,
+    "y0": 657,
+    "x1": 756,
+    "y1": 685
+   }
+  },
+  {
+   "text": "ISBN: 90-420-1943-3",
+   "size": 20,
+   "conf": 93,
+   "box": {
+    "x0": 215,
+    "y0": 704,
+    "x1": 469,
+    "y1": 726
+   }
+  }
+ ]
+}

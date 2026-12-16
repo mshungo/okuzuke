@@ -1,0 +1,60 @@
+{
+ "vertical": false,
+ "lines": [
+  {
+   "text": "VÉNUS KHOURY-GHATA",
+   "size": 35,
+   "conf": 89,
+   "box": {
+    "x0": 444,
+    "y0": 249,
+    "x1": 1135,
+    "y1": 297
+   }
+  },
+  {
+   "text": "Quelle est la nuit",
+   "size": 43,
+   "conf": 96,
+   "box": {
+    "x0": 461,
+    "y0": 479,
+    "x1": 1125,
+    "y1": 568
+   }
+  },
+  {
+   "text": "parmi les nuits",
+   "size": 43,
+   "conf": 96,
+   "box": {
+    "x0": 499,
+    "y0": 606,
+    "x1": 1077,
+    "y1": 698
+   }
+  },
+  {
+   "text": "poésie",
+   "size": 27,
+   "conf": 67,
+   "box": {
+    "x0": 743,
+    "y0": 795,
+    "x1": 828,
+    "y1": 832
+   }
+  },
+  {
+   "text": "MERCVRE DE FRANCE",
+   "size": 31,
+   "conf": 94,
+   "box": {
+    "x0": 539,
+    "y0": 1578,
+    "x1": 1035,
+    "y1": 1621
+   }
+  }
+ ]
+}

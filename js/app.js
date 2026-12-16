@@ -1,0 +1,406 @@
+import { readBook, shrink } from './reader.js';
+import { doubts } from './parse.js';
+import { lookup, merge } from './catalog.js';
+import { Zotero, newToken } from './zotero.js';
+import { toRis } from './ris.js';
+import * as store from './store.js';
+const { prefs } = store;
+
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const zotero = () => new Zotero(prefs.key, prefs.userID);
+let books = [], draftCover = null, openId = '';
+const urls = new Map();
+const urlOf = (b) => { if (!b.cover) return ''; if (!urls.has(b.id)) urls.set(b.id, URL.createObjectURL(b.cover)); return urls.get(b.id); };
+
+/* ---------- 撮影 ---------- */
+let shots = Promise.resolve(); // 続けて撮っても、撮った順に受け取る
+document.addEventListener('change', (e) => {
+  const slot = e.target.dataset?.slot;
+  if (!slot || !e.target.files.length) return;
+  const files = [...e.target.files];
+  e.target.value = '';
+  $('#say').textContent = '';
+  shots = shots.then(() => take(slot, files));
+});
+async function take(slot, files) {
+  try {
+    if (slot === 'cover') { draftCover = await shrink(files[0], 1400); drawShoot(); return; }
+    const pages = await Promise.all(files.map((f) => shrink(f, 3000, 0.9)));
+    const b = { id: newToken(), token: newToken(), at: Date.now(), cover: draftCover, pages, status: 'wait', mode: 'auto' };
+    draftCover = null;
+    drawShoot();
+    books.unshift(b);
+    await keep(b);
+    render();
+    pump();
+  } catch (err) { $('#say').textContent = err.message; }
+}
+let thumb = '';
+function drawShoot() {
+  const img = $('#coverThumb');
+  if (thumb) URL.revokeObjectURL(thumb);
+  thumb = draftCover ? URL.createObjectURL(draftCover) : '';
+  img.hidden = !thumb;
+  if (thumb) img.src = thumb;
+  $('#stepCover').classList.toggle('done', !!draftCover);
+  $('#stepCover .big span').textContent = draftCover ? '書影を撮り直す' : '書影を撮る';
+  $('#hint').textContent = draftCover ? '' : '奥付を撮ると読み取りが始まります。書影のない本は、奥付だけでもかまいません。';
+}
+
+/* ---------- 読み取りから登録まで。一冊ずつ順に進める ---------- */
+const minor = (k) => ['ISBN', 'names', 'lookup'].includes(k); // これだけなら登録を止めない
+let busy = false;
+async function pump() {
+  if (busy) return;
+  busy = true;
+  let b;
+  while ((b = books.filter((x) => x.status === 'wait').at(-1))) {
+    b.status = 'reading';
+    const say = (t) => { b.note = t; renderState(b); };
+    try {
+      const r = await readBook(b, b.mode, say);
+      Object.assign(b, { fields: r.fields, doubts: r.doubts, text: r.text });
+      const lacking = Object.keys(b.doubts).some((k) => k !== 'ISBN');
+      if (lacking && b.fields.ISBN && prefs.lookup === 'need') {
+        say('足りないところを目録で確かめています');
+        try {
+          const rec = await lookup(b.fields.ISBN);
+          if (rec) Object.assign(b, merge(b.fields, b.doubts, rec));
+        } catch { b.doubts.lookup = '目録につながりませんでした。「読み直す」でもう一度試せます'; }
+      }
+      if (b.key) { b.status = 'done'; b.dirty = true; } // 登録済みの本を読み直したとき
+      else {
+        b.status = 'check';
+        if (prefs.auto && Object.keys(b.doubts).every(minor)) {
+          if (prefs.key) await register(b, say); else b.later = 'key';
+        }
+      }
+    } catch (err) {
+      b.status = b.key ? 'done' : 'check';
+      b.fields ??= { title: '', creators: [], publisher: '', date: '', place: '', edition: '', series: '', seriesNumber: '', ISBN: '', language: '' };
+      b.doubts ??= doubts(b.fields);
+      b.error = err.message;
+    }
+    b.note = '';
+    await keep(b);
+    render();
+  }
+  busy = false;
+}
+
+/* ---------- 送れなかった本は、次に開いたとき、電波が戻ったとき、Zoteroにつないだときに送り直す ---------- */
+const waiting = (b) => !b.note && ((b.status === 'check' && b.later) || (b.status === 'done' && b.photosLater));
+let sending = false;
+async function flush() {
+  if (sending || !prefs.key || navigator.onLine === false || !books.some(waiting)) return;
+  sending = true;
+  for (const b of books.filter(waiting).reverse()) {
+    if (!books.includes(b) || !waiting(b)) continue;
+    const say = (t) => { b.note = t; renderState(b); };
+    if (b.status === 'done') await attachPhotos(b, say);
+    else await register(b, say, b.force).catch((err) => { b.error = err.message; });
+    b.note = '';
+    await keep(b);
+    render();
+    if (b.later || b.photosLater) break; // まだ通じないので、次の機会に回す
+  }
+  sending = false;
+}
+addEventListener('online', flush);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) flush(); });
+
+const keep = (b) => { const { note, ...rest } = b; return store.put(rest).catch(() => { $('#say').textContent = 'この端末に記録を残せませんでした。空き容量を確かめてください。'; }); };
+
+async function register(b, say = () => {}, force = false) {
+  const z = zotero();
+  b.error = '';
+  try {
+    if (!force || b.tried) {
+      say('同じ本がないか確かめています');
+      const found = await z.find(b.fields);
+      // 前の回に届いていて、返事だけ受け取れなかった場合は、それをこの本の記録とする
+      const mine = b.tried && found.find((x) => Date.parse(x.data.dateAdded) >= b.at);
+      if (mine) Object.assign(b, { key: mine.key, version: mine.version });
+      else if (found.length && !force) { b.same = { title: found[0].data.title, date: found[0].data.date }; b.later = ''; return; }
+    }
+    if (!b.key) {
+      say('Zoteroに登録しています');
+      b.tried = true;
+      await keep(b);
+      Object.assign(b, await z.create(z.toItem(b.fields, { collection: prefs.collection, tags: tags() }), b.token));
+    }
+  } catch (err) {
+    if (!err.later) { b.later = ''; throw err; }
+    b.later = err.later; b.force = force;
+    return;
+  }
+  Object.assign(b, { status: 'done', same: null, dirty: false, later: '' });
+  await keep(b);
+  await attachPhotos(b, say);
+}
+const tags = () => prefs.tags.split(/[,、，]/).map((t) => t.trim()).filter(Boolean);
+async function attachPhotos(b, say = () => {}) {
+  b.photosLater = false;
+  b.made ??= {};
+  const z = zotero(), name = b.fields.title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+  const todo = [];
+  if (prefs.attach !== 'none' && b.cover) todo.push([b.cover, '書影', `${name}_書影.jpg`]);
+  if (prefs.attach === 'both') b.pages.forEach((p, i) => todo.push([p, i ? `奥付 ${i + 1}` : '奥付', `${name}_奥付${i ? i + 1 : ''}.jpg`]));
+  b.attached ??= [];
+  for (const [blob, title, file] of todo) {
+    if (b.attached.includes(title)) continue;
+    say(`${title}を添付しています`);
+    try { await z.attach(b.key, title === '書影' ? blob : await shrink(blob, 2000, 0.8), title, file, (b.made[title] ??= {})); b.attached.push(title); } catch (err) {
+      if (err.later) { b.photosLater = true; break; }
+      b.error = `本は登録しましたが、${title}の写真は添付できませんでした`;
+    }
+  }
+}
+
+/* ---------- 一覧 ---------- */
+const kata = (s) => /^[ァ-ヺー・]+$/.test(s || '');
+const who = (c) => c.name || (/[A-Za-zÀ-ÿ]/.test(c.lastName) ? `${c.firstName} ${c.lastName}` : kata(c.lastName) && kata(c.firstName) ? `${c.firstName}・${c.lastName}` : `${c.lastName} ${c.firstName}`.trim());
+const ROLE = { author: '著', editor: '編', translator: '訳', contributor: '協力' };
+function stateOf(b) {
+  if (b.note) return [b.note];
+  if (b.status === 'wait') return ['順番を待っています'];
+  if (b.status === 'reading') return ['読み取っています'];
+  if (b.status === 'trashed') return ['Zoteroのゴミ箱に移しました'];
+  if (b.error) return [b.error, true];
+  if (b.status === 'hand') return ['手で入れました'];
+  if (b.photosLater) return ['登録しました。写真は次に開いたときに添付します'];
+  if (b.status === 'done') return b.dirty ? ['直したところがまだZoteroに入っていません', true] : [b.doubts?.names ? '登録しました。姓と名の切れ目を確かめてください' : '登録しました'];
+  if (b.same) return ['同じ本がすでにZoteroにあるようです', true];
+  if (b.later === 'key') return [prefs.key ? 'Zoteroの鍵が使えません。設定でつなぎ直すと、自動で登録します' : '読み取りました。設定でZoteroにつなぐと、自動で登録します', true];
+  if (b.later) return ['いまはZoteroにつながりません。次に開いたときに自動で登録します'];
+  if (!prefs.key) return ['読み取りました。登録するには、設定でZoteroにつないでください', true];
+  return [Object.keys(b.doubts || {}).every(minor) ? '読み取りました。まだ登録していません' : '確かめてから登録してください', true];
+}
+function renderState(b) {
+  const li = document.getElementById('b' + b.id);
+  if (!li) return;
+  const [t, alert] = stateOf(b), s = $('.state', li);
+  s.textContent = t;
+  s.classList.toggle('alert', !!alert);
+}
+function renderHead(li, b) {
+  const f = b.fields;
+  $('strong', li).textContent = f ? f.title || '（書名なし）' : '読み取り中の本';
+  $('.by', li).textContent = f ? [f.creators.map((c) => `${who(c)} ${ROLE[c.creatorType] || ''}`).join('、'), [f.publisher, f.date].filter(Boolean).join('、')].filter(Boolean).join('　') : '';
+}
+const finished = (b) => (b.status === 'done' && !b.dirty && !b.photosLater) || b.status === 'trashed' || b.status === 'hand';
+
+/* ---------- 手で入れるための書き出し ---------- */
+const unsent = () => books.filter((b) => b.status === 'check' && b.fields?.title);
+function renderHand() {
+  const n = unsent().length;
+  $('#hand').hidden = !n;
+  $('#hand summary').textContent = `未登録の${n}冊を手で入れる`;
+  $('#sendNow').hidden = !prefs.key || !books.some(waiting);
+  $('#handDone').hidden = !unsent().some((b) => b.copied);
+}
+const risOf = (list) => list.map((b) => toRis(b.fields, tags())).join('');
+async function mark(list) { for (const b of list) { b.copied = true; await keep(b); } renderHand(); }
+async function copy(text, done) {
+  const out = $('#handText'), say = $('#handSay');
+  out.hidden = true;
+  try { await navigator.clipboard.writeText(text); say.textContent = done; } catch {
+    // コピーの許可が下りないときは古い方式を試し、それもだめなら選べる形で出す
+    out.value = text; out.hidden = false; out.select();
+    if (document.execCommand('copy')) { out.hidden = true; say.textContent = done; return; }
+    say.textContent = '自動でコピーできませんでした。下の文字を選んでコピーしてください。';
+  }
+}
+$('#copyRis').onclick = async () => { const l = unsent(); await copy(risOf(l), `${l.length}冊分をコピーしました。`); mark(l); };
+$('#copyIsbn').onclick = async () => {
+  const l = unsent().filter((b) => b.fields.ISBN);
+  if (!l.length) { $('#handSay').textContent = 'ISBNのある本がありません。'; return; }
+  await copy(l.map((b) => b.fields.ISBN).join(' '), `ISBNを${l.length}冊分コピーしました。`);
+  mark(l);
+};
+$('#saveRis').onclick = () => {
+  const l = unsent(), d = new Date(), p = (n) => String(n).padStart(2, '0');
+  const a = el('a', { href: URL.createObjectURL(new Blob([risOf(l)], { type: 'application/x-research-info-systems' })), download: `奥付_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.ris` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  $('#handSay').textContent = `${l.length}冊分のファイルを作りました。`;
+  mark(l);
+};
+$('#handDone').onclick = async () => {
+  for (const b of unsent().filter((x) => x.copied)) { Object.assign(b, { status: 'hand', later: '', error: '', same: null }); await keep(b); }
+  $('#handSay').textContent = ''; $('#handText').hidden = true;
+  render();
+};
+$('#sendNow').onclick = flush;
+
+function render() {
+  $('#booksHead').hidden = !books.length;
+  $('#clear').hidden = !books.some(finished);
+  renderHand();
+  $('#list').replaceChildren(...books.map((b) => {
+    const li = $('#bookT').content.firstElementChild.cloneNode(true);
+    li.id = 'b' + b.id;
+    const src = urlOf(b);
+    if (src) $('img', li).src = src;
+    renderHead(li, b);
+    const row = $('.row', li), det = $('.detail', li);
+    const open = openId === b.id && !!b.fields && b.status !== 'reading' && b.status !== 'wait';
+    row.setAttribute('aria-expanded', open);
+    row.onclick = () => { openId = openId === b.id ? '' : b.id; render(); };
+    if (open) { det.hidden = false; det.append(form(b)); }
+    return li;
+  }));
+  books.forEach(renderState);
+}
+
+/* ---------- 一冊の中身 ---------- */
+function form(b) {
+  const f = b.fields, box = el('div');
+  let upd = null;
+  const touch = () => {
+    if (b.status === 'done') b.dirty = true;
+    b.same = null;
+    keep(b);
+    renderState(b);
+    const li = document.getElementById('b' + b.id);
+    if (li) renderHead(li, b);
+    if (upd) upd.disabled = !b.dirty;
+  };
+  const items = Object.values(b.doubts || {});
+  if (b.same) items.unshift(`Zoteroに「${b.same.title}」${b.same.date ? `（${b.same.date}）` : ''}があります。別の本なら、このまま登録できます`);
+  if (items.length && b.status !== 'trashed' && b.status !== 'hand') box.append(el('ul', { className: 'doubts' }, ...items.map((t) => el('li', { textContent: t }))));
+
+  const field = (k, name, opt = {}) => {
+    const input = el('input', { value: f[k] || '', ...opt });
+    input.onchange = () => { f[k] = input.value.trim(); delete b.doubts[k]; touch(); };
+    return el('label', { className: b.doubts?.[k] ? 'doubt' : '' }, name, input);
+  };
+  box.append(field('title', '書名'));
+
+  const people = el('fieldset', { className: 'people' }, el('legend', { textContent: '著者・訳者など（姓、名の順）' }));
+  f.creators.forEach((c, i) => {
+    const sel = el('select', { ariaLabel: '役割' }, ...Object.entries({ author: '著者', editor: '編者', translator: '訳者', contributor: '協力者' }).map(([v, t]) => el('option', { value: v, textContent: t, selected: v === c.creatorType })));
+    const l = el('input', { value: c.name || c.lastName || '', ariaLabel: '姓' }), n = el('input', { value: c.firstName || '', ariaLabel: '名' });
+    sel.onchange = l.onchange = n.onchange = () => {
+      const a = l.value.trim(), z = n.value.trim();
+      f.creators[i] = z ? { creatorType: sel.value, lastName: a, firstName: z } : { creatorType: sel.value, name: a };
+      delete b.doubts.names; delete b.doubts.creators;
+      touch();
+    };
+    people.append(el('div', { className: 'person' }, sel, l, n, el('button', { type: 'button', textContent: '削除', onclick: () => { f.creators.splice(i, 1); touch(); render(); } })));
+  });
+  people.append(el('button', { type: 'button', className: 'plain', textContent: '一人足す', onclick: () => { f.creators.push({ creatorType: 'author', name: '' }); render(); } }));
+  box.append(people, el('div', { className: 'pair' },
+    field('publisher', '発行所'), field('date', '発行年', { inputMode: 'numeric' }), field('place', '発行地'), field('edition', '版'),
+    field('series', '叢書'), field('seriesNumber', '叢書番号'), field('ISBN', 'ISBN'), field('language', '言語')));
+
+  const acts = el('div', { className: 'acts' });
+  const act = (text, cls, fn) => {
+    const x = el('button', { type: 'button', className: cls, textContent: text });
+    x.onclick = async () => {
+      x.disabled = true;
+      try { await fn((t) => { b.note = t; renderState(b); }); } catch (err) { b.error = err.message; }
+      b.note = '';
+      if (books.includes(b)) await keep(b);
+      render();
+    };
+    acts.append(x);
+    return x;
+  };
+  if (b.status === 'check') {
+    act(b.same ? 'それでも登録する' : 'Zoteroに登録する', 'main', (say) => {
+      if (!f.title) throw new Error('書名を入れてください');
+      if (!prefs.key) { Object.assign(b, { later: 'key', force: !!b.same, error: '' }); toggleSettings(true); return; }
+      return register(b, say, !!b.same);
+    });
+    if (f.title) act('この本をコピー', 'plain', async () => { $('#hand').open = true; await copy(risOf([b]), `「${f.title}」をコピーしました。`); await mark([b]); $('#hand').scrollIntoView({ block: 'nearest' }); });
+    act('一覧から消す', 'plain', () => drop([b]));
+  }
+  if (b.status === 'done') {
+    upd = act('Zoteroの記録を直す', 'main', async (say) => {
+      say('直しています');
+      const z = zotero();
+      b.version = await z.update(b.key, b.version, z.toItem(f));
+      b.dirty = false; b.error = '';
+    });
+    upd.disabled = !b.dirty;
+    if (/添付できません/.test(b.error || '')) act('写真の添付をやり直す', '', async (say) => { b.error = ''; await attachPhotos(b, say); });
+    act('登録を取り消す', 'plain', async (say) => { say('取り消しています'); await zotero().trash(b.key, b.version); b.status = 'trashed'; b.error = ''; });
+    acts.append(el('a', { href: `https://www.zotero.org/${encodeURIComponent(prefs.username.toLowerCase().replace(/\s+/g, '_'))}/items/${b.key}`, target: '_blank', rel: 'noopener', textContent: 'Zoteroで見る' }), el('a', { href: `zotero://select/library/items/${b.key}`, textContent: 'Zoteroアプリで開く' }));
+  }
+  box.append(acts);
+
+  if (b.status !== 'trashed' && b.status !== 'hand' && b.pages?.length) {
+    const mode = el('select', { ariaLabel: '読み方' }, ...Object.entries({ auto: '自動で見分ける', yoko: '横書き', tate: '縦書き', western: '欧文' }).map(([v, t]) => el('option', { value: v, textContent: t, selected: v === b.mode })));
+    const reread = () => { Object.assign(b, { mode: mode.value, status: 'wait', error: '', same: null, later: '', copied: false }); keep(b); render(); pump(); };
+    const file = el('input', { type: 'file', accept: 'image/*' });
+    file.onchange = async () => {
+      if (!file.files[0]) return;
+      try { b.pages.push(await shrink(file.files[0], 3000, 0.9)); reread(); } catch (err) { b.error = err.message; renderState(b); }
+    };
+    box.append(el('div', { className: 'acts' }, mode, el('button', { type: 'button', textContent: '読み直す', onclick: reread }), el('label', { className: 'file' }, '写真を足して読み直す', file)));
+  }
+  if (b.text) box.append(el('details', {}, el('summary', { textContent: '読み取った文字' }), el('pre', { textContent: b.text })));
+  return box;
+}
+async function drop(which) {
+  for (const b of which) {
+    await store.del(b.id);
+    if (urls.has(b.id)) { URL.revokeObjectURL(urls.get(b.id)); urls.delete(b.id); }
+  }
+  books = books.filter((b) => !which.includes(b));
+}
+$('#clear').onclick = async () => { await drop(books.filter(finished)); render(); };
+
+/* ---------- 設定 ---------- */
+function toggleSettings(on = $('#settings').hidden) {
+  $('#settings').hidden = !on;
+  $('#openSettings').setAttribute('aria-expanded', on);
+  if (on) scrollTo(0, 0);
+}
+$('#openSettings').onclick = () => toggleSettings();
+async function drawAccount() {
+  const a = $('#account'), sel = $('#collection');
+  $('#connect').hidden = !!prefs.key;
+  a.hidden = !prefs.key;
+  if (!prefs.key) return;
+  a.replaceChildren(`${prefs.username} のライブラリにつながっています。 `, el('button', { className: 'plain', textContent: 'つながりを切る', onclick: () => { store.save({ key: '', userID: 0, username: '', collection: '' }); drawAccount(); render(); } }));
+  try {
+    const list = await zotero().collections();
+    sel.replaceChildren(sel.options[0], ...list.map((c) => el('option', { value: c.key, textContent: '　'.repeat(c.depth) + c.name })));
+  } catch {
+    // 圏外のときも、前に選んだ行き先は変えない
+    if (prefs.collection) sel.append(el('option', { value: prefs.collection, textContent: '前に選んだコレクション' }));
+  }
+  sel.value = prefs.collection;
+  if (sel.selectedIndex < 0) { sel.selectedIndex = 0; store.save({ collection: '' }); }
+}
+$('#keyForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const key = $('#key').value.trim(), a = $('#account');
+  try {
+    store.save({ key, ...(await Zotero.check(key)) });
+    $('#key').value = '';
+    drawAccount();
+    render();
+    flush();
+  } catch (err) { a.hidden = false; a.textContent = err.message; }
+};
+for (const k of ['collection', 'tags', 'attach', 'lookup']) {
+  $('#' + k).value = prefs[k];
+  $('#' + k).onchange = (e) => store.save({ [k]: e.target.value });
+}
+$('#auto').checked = prefs.auto;
+$('#auto').onchange = (e) => store.save({ auto: e.target.checked });
+
+/* ---------- はじめ ---------- */
+books = (await store.all().catch(() => [])).sort((a, b) => b.at - a.at);
+for (const b of books) if (b.status === 'reading') b.status = 'wait'; // 途中で閉じた分は読み直す
+drawShoot();
+drawAccount();
+render();
+pump().then(flush);
+if (!prefs.key && !books.length) toggleSettings(true);
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
