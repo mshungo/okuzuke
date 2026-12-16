@@ -4,9 +4,9 @@
 
 ## 流れ
 
-1. 書影を撮る（省いてもよい）
-2. 奥付を撮る。洋書は標題紙の裏（©やISBNのあるページ）
-3. 影と傾きを直し、縦書きか横書きかを見分け、文字とバーコードを読む（`js/image.js` `js/reader.js`）
+1. 書影を撮るか選ぶ。なければ「ない」
+2. 奥付を撮るか選ぶ。洋書は標題紙の裏（©やISBNのあるページ）。なければ「ない」
+3. 影と傾き、横倒しや逆さを直し、縦書きか横書きかを見分け、文字とバーコードを読む（`js/image.js` `js/reader.js`）
 4. 書名、著訳者、発行所、発行年、ISBNなどを決まりごとで拾う（`js/parse.js`）
 5. 書名、著者、発行所、年のどれかが怪しいときだけ、ISBNを図書館目録に照らす（`js/catalog.js`）
 6. 同じ本がなければ Zotero に登録し、書影を添付する（`js/zotero.js`）
@@ -37,6 +37,8 @@ tesseract.js / tesseract.js-core / tessdata（Apache-2.0）、zxing-wasm（MIT�
 
 ## 手直しのとき
 
+- 撮影の `accept` に付けた `android/allowCamera` は標準の書き方ではない。Android の Chrome は `image/*` だけだと選択画面にカメラを出さないことがあるため
+- 写真の向きは、向きを変えて読み比べ、認識の確かさで決めている（`js/reader.js` の `readPage`）
 - `node test/run.mjs` でパーサのテスト。`test/fixtures/` は文字認識の結果を保存したもの
 - `vendor/` を差し替えたら `sw.js` の `CACHE` の番号を上げる
 - カメラとオフライン動作には https が要る

@@ -152,10 +152,11 @@ export function rotate(gray, deg) {
 }
 
 // 長い罫線、枠、紙の縁の影など、文字ではありえない大きさのかたまりを白く塗る。
-export function dropLines(gray) {
+export function dropLines(gray, cover = false) {
   const { data, width, height } = gray;
   const N = data.length, seen = new Uint8Array(N), out = new Uint8Array(data);
-  const limit = Math.max(width, height) * 0.14, edge = 4;
+  const limit = Math.max(width, height) * (cover ? 0.4 : 0.14), // 表紙は書名の字が大きいので、広めに残す
+    edge = 4;
   const stack = new Int32Array(N);
   const glyphs = [];
   for (let i = 0; i < N; i++) {

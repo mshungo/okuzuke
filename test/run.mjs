@@ -1,7 +1,7 @@
 // パーサのテスト。node test/run.mjs
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { parseBook, findIsbn, isbnOk, to13, yearOf, splitName } from '../js/parse.js';
+import { parseBook, parseCover, findIsbn, isbnOk, to13, yearOf, splitName } from '../js/parse.js';
 import { toRis } from '../js/ris.js';
 import { merge, alike } from '../js/catalog.js';
 
@@ -25,6 +25,17 @@ for (const [n, cover, title, who, publisher, date, isbn] of cases) {
   assert.equal(f.date, date, n);
   assert.equal(f.ISBN ? to13(f.ISBN) : '', isbn, n);
 }
+
+// 奥付のない本は書影だけで読み、自動では登録しない
+const front = parseCover(load('e_fr_cover').lines);
+assert.equal(front.fields.title, 'Quelle est la nuit parmi les nuits');
+assert.equal(people(front.fields), 'author:Khoury-Ghata|Vénus');
+assert.ok(front.doubts.title && front.doubts.date);
+// 標題紙の裏を書影として撮っても、ISBN の行を書名にしない
+const back = parseCover(load('e_fr_page').lines);
+assert.ok(!/ISBN|Imprim/.test(back.fields.title) && back.doubts.title);
+assert.equal(back.fields.date, '2004');
+assert.ok(back.fields.ISBN);
 
 assert.equal(isbnOk('4-00-003637-2'), false);
 assert.equal(findIsbn('ISBN4-00-003637-2'), ''); // 検査数字の合わないものは採らない

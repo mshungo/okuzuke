@@ -43,17 +43,10 @@
 
 <main>
   <section id="shoot" aria-label="撮影">
-    <div class="step" id="stepCover">
-      <span class="num">一</span>
-      <label class="big"><span>書影を撮る</span><input type="file" accept="image/*" capture="environment" data-slot="cover"></label>
-      <label class="small">写真から<input type="file" accept="image/*" data-slot="cover"></label>
-      <img id="coverThumb" alt="撮った書影" hidden>
-    </div>
-    <div class="step" id="stepPage">
-      <span class="num">二</span>
-      <label class="big"><span>奥付を撮る</span><input type="file" accept="image/*" capture="environment" data-slot="page"></label>
-      <label class="small">写真から<input type="file" accept="image/*" multiple data-slot="page"></label>
-    </div>
+    <ol id="steps"><li id="step1">一　書影</li><li id="step2">二　奥付</li></ol>
+    <img id="coverThumb" alt="撮った書影" hidden>
+    <label id="shotLabel"><span></span><input type="file" id="shot" accept="image/*,android/allowCamera"></label>
+    <div id="alts"><button id="none">ない</button><button id="back" class="plain" hidden>書影に戻る</button></div>
     <p class="note" id="hint"></p>
   </section>
 

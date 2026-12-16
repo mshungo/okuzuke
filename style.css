@@ -32,14 +32,15 @@ input:not([type=checkbox], [type=file]), select, textarea { display: block; widt
 #keyForm { display: flex; gap: .75rem; align-items: end; }
 #keyForm label { flex: 1; }
 
-.step { display: flex; align-items: center; gap: .5rem; min-height: 6.5rem; border-bottom: 1px solid var(--rule); }
-.step .num { width: 1.7rem; font: 1.05rem var(--mincho); color: var(--soft); }
-.step label { position: relative; cursor: pointer; }
-.step input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
-.step .big { flex: 1; padding: 1.6rem 0; font: 600 1.55rem/1.4 var(--mincho); letter-spacing: .08em; }
-.step .small { padding: .9rem 0 .9rem .75rem; font-size: .86rem; color: var(--soft); text-decoration: underline; text-underline-offset: .25em; white-space: nowrap; }
-.step img { height: 5rem; width: auto; max-width: 5rem; object-fit: contain; }
-.step.done .big { color: var(--soft); font-weight: 400; font-size: 1.15rem; }
+#shoot { padding: 1.25rem 0 .75rem; border-bottom: 1px solid var(--rule); }
+#steps { display: flex; gap: 1.75rem; margin: 0 0 1rem; padding: 0; list-style: none; font: 1.05rem/1.6 var(--mincho); color: var(--soft); }
+#steps [aria-current=step] { color: var(--ink); font-weight: 600; border-bottom: 1px solid var(--ink); }
+#coverThumb { display: block; height: 7rem; max-width: 100%; object-fit: contain; margin: 0 0 1rem; }
+#shotLabel { position: relative; display: block; padding: 1.5rem 1rem; background: var(--ink); color: var(--paper); text-align: center; font: 600 1.4rem/1.4 var(--mincho); letter-spacing: .06em; cursor: pointer; }
+#shot { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+#shotLabel.held { opacity: .55; }
+#alts { display: flex; align-items: center; justify-content: space-between; margin-top: .75rem; }
+#none { min-width: 7rem; }
 
 #books { margin-top: 2rem; }
 #booksHead { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--ink); }

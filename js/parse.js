@@ -272,6 +272,8 @@ export function isbnGroup(isbn) {
   return /^[0-57]/.test(d) ? d[0] : d.slice(0, 2);
 }
 
+// 標題紙の裏に刷られる文句。書影の中にあっても書名ではない
+const IMPRINT = /ISBN|[©@]|copyright|d[ée]p[ôo]t l[ée]gal|imprim[ée]|printed in|all rights|tous droits|achev[ée]|\b\d{5}\b|https?:|www\./i;
 export function parseWestern(lines, cover = []) {
   const f = { title: '', creators: [], publisher: '', date: '', place: '', edition: '', series: '', seriesNumber: '', ISBN: '', language: '' };
   const conf = {};
@@ -321,7 +323,7 @@ export function parseWestern(lines, cover = []) {
   // 表紙。いちばん大きな字が書名、人名の形をした行が著者
   if (cover.length && (!f.title || !f.creators.length)) {
     const same = (a, b) => a.toLowerCase().replace(/v/g, 'u').replace(/[^\p{L}]/gu, '') === b.toLowerCase().replace(/v/g, 'u').replace(/[^\p{L}]/gu, '');
-    const rows = cover.filter((l) => l.conf > 50 && l.text.replace(/[^\p{L}]/gu, '').length > 2 && !GENRE.test(l.text) && !(f.publisher && same(l.text, f.publisher)));
+    const rows = cover.filter((l) => l.conf > 50 && l.text.replace(/[^\p{L}]/gu, '').length > 2 && !GENRE.test(l.text) && !IMPRINT.test(l.text) && !(f.publisher && same(l.text, f.publisher)));
     const isAuthor = (t) => f.creators.some((c) => same(t, c.full));
     const isHouse = (t) => HOUSE.test(t.replace(/V(?=[RCS])/g, 'U'));
     const free = rows.filter((l) => !isAuthor(l.text) && !isHouse(l.text));
@@ -364,6 +366,13 @@ export function parseBook(lines, cover = [], vertical = false) {
     if (t) { f.title = t.text; conf.title = Math.min(60, t.conf); }
   }
   return { ...r, ja, doubts: doubts(f, conf) };
+}
+// 奥付のない本。書影の文字だけで読み、書名は必ず確かめてもらう
+export function parseCover(lines, vertical = false) {
+  const ja = cjkRatio(lines.map((l) => l.text).join('')) > 0.3;
+  const r = ja ? parseJapanese(lines, vertical) : parseWestern(lines, lines);
+  if (r.fields.title) r.conf.title = Math.min(60, r.conf.title ?? 60);
+  return { ...r, ja, doubts: doubts(r.fields, r.conf) };
 }
 export function doubts(f, conf = {}) {
   const d = {};
