@@ -37,6 +37,7 @@ const art = (id) => pic(id, 'cover', ''); // 字の読めない書影
 const A = pic('a', 'page', 'a_honyaku'), C = pic('c', 'page', 'c_hakusui'), F = pic('f', 'page', 'e_fr_page'), T = pic('t', 'page', 'b_tate');
 assert.equal(split(art('1'), A, art('2'), C, art('3'), F), '1a 2c 3f'); // 書影から撮る
 assert.equal(split(A, pic('x', 'code', '', '9784000036375'), C, pic('y', 'code', '', '9784560003978')), 'ax cy'); // 書影なし
+assert.equal(split(T, pic('v', 'cover', 'e_fr_cover'), F), 't vf'); // 字の読めた書影が前の奥付と少しも重ならなければ、次の本
 assert.equal(split(F, pic('v', 'cover', 'e_fr_cover'), T), 'fv t'); // 奥付が先でも、文字が重なれば同じ本
 assert.equal(split(art('1'), A, pic('x', 'code', '', '9784560003978'), C), '1a xc'); // ISBN が違えば次の本
 assert.equal(split(art('1'), pic('x', 'code', '', '9784000036375'), A, { ...A, id: 'b' }), '1xab'); // 撮り直した奥付
@@ -80,4 +81,10 @@ assert.ok(alike('まったく新じレいアカデミック・フイティング
 // Zotero の「クリップボードからインポート」に渡す形
 assert.equal(toRis({ title: '詩と\nリズム', creators: [{ creatorType: 'author', name: 'ベルクソン' }, { creatorType: 'translator', lastName: '河野', firstName: '与一' }, { creatorType: 'editor', lastName: '山田', firstName: '太郎' }], publisher: '岩波書店', date: '1953', ISBN: '' }, ['蔵書']),
   ['TY  - BOOK', 'TI  - 詩と リズム', 'AU  - ベルクソン', 'A4  - 河野, 与一', 'A3  - 山田, 太郎', 'PB  - 岩波書店', 'PY  - 1953', 'KW  - 蔵書', 'ER  - ', ''].join('\r\n'));
+// 奥付に ISBN がなくバーコードだけのとき、目録の書名が合えば疑いが消え、違えば書名の疑いが残る
+const named = (title) => ({ title, creators: [], publisher: '', date: '' });
+const bt = { title: 'やさしいフランス詩法', creators: [{ lastName: '杉山' }], publisher: '白水社', date: '1981' };
+assert.deepEqual(Object.keys(merge(bt, { match: 'x' }, named('やさしいフランス詩法')).doubts), []);
+assert.deepEqual(Object.keys(merge(bt, { match: 'x' }, named('まったく新しいアカデミック・ライティングの教科書')).doubts), ['title']);
+
 console.log('すべて通りました');

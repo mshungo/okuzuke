@@ -50,6 +50,7 @@ function follows(p, g, books) {
   const has = (k) => g.some((q) => q.kind === k);
   if (has(p.kind)) return false; // 同じ種類がもう一枚で、文字も似ていなければ次の本
   // 奥付やバーコードのあとの書影。いつも書影から撮っているなら次の本、そうでなければ同じ本
+  if (p.kind === 'cover' && g.some((q) => q.kind === 'page' && (overlap(textOf(p), textOf(q)) ?? 1) < 0.05)) return false;
   if (p.kind === 'cover') return !books.slice(0, -1).some((b) => b[0].kind === 'cover');
   return true;
 }

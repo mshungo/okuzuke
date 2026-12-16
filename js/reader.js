@@ -162,6 +162,8 @@ export function assemble(got) {
   const lines = pages.flatMap((p) => p.lines), front = covers.flatMap((p) => p.lines);
   const r = pages.length ? parseBook(lines, front, pages[0].vertical) : parseCover(front, !!covers[0]?.vertical);
   const code = [...of('code'), ...pages, ...covers].map((p) => p.code).find(Boolean);
+  // 奥付に ISBN がないのにバーコードがあるときは、別の本の写真が混ざっているかもしれない。目録の書名と合えば消える（merge）
+  if (pages.length && !r.fields.ISBN && of('code').some((p) => p.code)) r.doubts.match = '奥付にISBNが見当たりません。バーコードが同じ本のものか確かめてください';
   if (code && (!r.fields.ISBN || to13(r.fields.ISBN) !== to13(code))) { r.fields.ISBN = code; delete r.doubts.ISBN; }
   r.fields.language ||= languageOf(r.fields.ISBN);
   const text = [lines.length && plain(lines), front.length && '［書影］\n' + plain(front)].filter(Boolean).join('\n\n');

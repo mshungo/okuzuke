@@ -389,7 +389,7 @@ function form(b) {
 
   const field = (k, name, opt = {}) => {
     const input = el('input', { value: f[k] || '', ...opt });
-    input.onchange = () => { f[k] = input.value.trim(); delete b.doubts[k]; touch(); };
+    input.onchange = () => { f[k] = input.value.trim(); delete b.doubts[k]; if (k === 'ISBN') delete b.doubts.match; touch(); };
     return el('label', { className: b.doubts?.[k] ? 'doubt' : '' }, name, input);
   };
   box.append(field('title', '書名'));

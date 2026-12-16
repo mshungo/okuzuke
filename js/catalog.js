@@ -99,6 +99,7 @@ export function alike(a, b) {
 // 本に刷ってあるとおりを優先し、読めなかった所と怪しい所だけを目録で埋める
 export function merge(f, d, rec) {
   const out = { ...f, creators: [...f.creators] }, left = { ...d };
+  delete left.match; // 書名を比べるので、ここで決着がつく
   if (f.title && alike(f.title, rec.title) < 0.45) {
     left.title = `目録では「${rec.title}」です。どちらかが違う本かもしれません`;
     return { fields: out, doubts: left };
