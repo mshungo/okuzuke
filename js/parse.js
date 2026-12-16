@@ -384,3 +384,4 @@ export function doubts(f, conf = {}) {
   if (!f.ISBN) d.ISBN = 'ISBN がありません';
   return d;
 }
+export const languageOf = (isbn) => (isbn && LANG[isbnGroup(isbn)]) || '';

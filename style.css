@@ -33,14 +33,22 @@ input:not([type=checkbox], [type=file]), select, textarea { display: block; widt
 #keyForm label { flex: 1; }
 
 #shoot { padding: 1.25rem 0 .75rem; border-bottom: 1px solid var(--rule); }
-#steps { display: flex; gap: 1.75rem; margin: 0 0 1rem; padding: 0; list-style: none; font: 1.05rem/1.6 var(--mincho); color: var(--soft); }
-#steps [aria-current=step] { color: var(--ink); font-weight: 600; border-bottom: 1px solid var(--ink); }
-#coverThumb { display: block; height: 7rem; max-width: 100%; object-fit: contain; margin: 0 0 1rem; }
 #shotLabel { position: relative; display: block; padding: 1.5rem 1rem; background: var(--ink); color: var(--paper); text-align: center; font: 600 1.4rem/1.4 var(--mincho); letter-spacing: .06em; cursor: pointer; }
 #shot { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
-#shotLabel.held { opacity: .55; }
-#alts { display: flex; align-items: center; justify-content: space-between; margin-top: .75rem; }
-#none { min-width: 7rem; }
+
+#tray { margin-top: 1.5rem; padding-bottom: 1.5rem; border-bottom: 1px solid var(--rule); }
+#groups { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ink); }
+#groups > li { padding: .8rem 0 1rem; border-bottom: 1px solid var(--rule); }
+.guess { margin: 0 0 .5rem; font: 600 1rem/1.5 var(--mincho); overflow-wrap: anywhere; }
+.shots { display: flex; flex-wrap: wrap; gap: .75rem; }
+.photo { width: 5.2rem; min-height: 0; padding: 0; border: 0; font-size: .86rem; line-height: 1.5; text-align: center; }
+.photo img { display: block; width: 100%; height: 6.6rem; margin-bottom: .25rem; object-fit: contain; background: var(--field); border: 1px solid var(--rule); }
+.photo[aria-expanded=true] img { border: 2px solid var(--ink); }
+.photo[aria-expanded=true] span { font-weight: 600; }
+.fix { margin-top: .5rem; }
+.fix .acts { margin-top: .6rem; gap: .5rem; }
+.fix button[aria-pressed=true] { background: var(--ink); color: var(--paper); }
+#go { width: 100%; margin-top: 1.25rem; }
 
 #books { margin-top: 2rem; }
 #booksHead { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--ink); }

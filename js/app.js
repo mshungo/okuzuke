@@ -1,4 +1,5 @@
-import { readBook, shrink, turn } from './reader.js';
+import { readBook, readPhoto, assemble, shrink, turn } from './reader.js';
+import { group } from './sort.js';
 import { doubts } from './parse.js';
 import { lookup, merge } from './catalog.js';
 import { Zotero, newToken } from './zotero.js';
@@ -14,60 +15,138 @@ const urls = new Map();
 const setCover = (b, blob) => { if (b.cover === blob) return; b.cover = blob; if (urls.has(b.id)) { URL.revokeObjectURL(urls.get(b.id)); urls.delete(b.id); } };
 const urlOf = (b) => { if (!b.cover) return ''; if (!urls.has(b.id)) urls.set(b.id, URL.createObjectURL(b.cover)); return urls.get(b.id); };
 
-/* ---------- 撮影。書影、奥付の順に一つのボタンで進む ---------- */
-// カメラを開いている間にブラウザが閉じられることがあるので、途中の段階も端末に残す
-let draft = { id: 'draft', stage: 1, cover: null };
-let shots = Promise.resolve(); // 続けて撮っても、撮った順に受け取る
-const step = (next) => { Object.assign(draft, next); drawShoot(); return store.put(draft).catch(() => {}); };
-// 受け取りの間は押せなくして、段階が飛ばないようにする
-const hold = (on) => { for (const s of ['#shot', '#none', '#back']) $(s).disabled = on; $('#shotLabel').classList.toggle('held', on); };
-const inTurn = (f) => { $('#say').textContent = ''; hold(true); shots = shots.then(f).catch((err) => { $('#say').textContent = err.message; }).then(() => hold(false)); };
-
-$('#shot').onchange = (e) => {
-  const files = [...e.target.files];
-  e.target.value = '';
-  if (files.length) inTurn(async () => {
-    $('#shotLabel span').textContent = '写真を受け取っています';
-    try { await take(files); } finally { drawShoot(); }
-  });
-};
-async function take(files) {
-  if (draft.stage === 1) return step({ stage: 2, cover: await shrink(files[0], 1600) });
-  await addBook(await Promise.all(files.map((f) => shrink(f, 3000, 0.9))));
+/* ---------- 撮影。何の写真かは問わずに受け取り、読んでから種類と本ごとに分ける ---------- */
+// 写真 { id, tray, at, photo, kind, code, lines, vertical, join, todo, error }。画面を閉じても残るよう、一枚ずつ端末に置く
+let tray = [], picked = '';
+const KIND = { cover: '書影', page: '奥付', code: 'バーコード' };
+const shotUrls = new Map();
+const shotUrl = (p) => { const u = shotUrls.get(p.id); if (u?.blob === p.photo) return u.url; if (u) URL.revokeObjectURL(u.url); const url = URL.createObjectURL(p.photo); shotUrls.set(p.id, { blob: p.photo, url }); return url; };
+const full = () => { $('#say').textContent = 'この端末に記録を残せませんでした。空き容量を確かめてください。'; };
+const keepShot = (p) => store.put(p).catch(full);
+async function forget(p) {
+  tray = tray.filter((x) => x !== p);
+  const u = shotUrls.get(p.id);
+  if (u) { URL.revokeObjectURL(u.url); shotUrls.delete(p.id); }
+  await store.del(p.id).catch(() => {});
 }
-$('#none').onclick = () => inTurn(async () => {
-  if (draft.stage === 1) return step({ stage: 2, cover: null });
-  if (draft.cover) return addBook([]);
-  await step({ stage: 1 });
-  $('#say').textContent = '書影か奥付のどちらかは要ります。';
-});
-$('#back').onclick = () => inTurn(() => step({ stage: 1, cover: null }));
-async function addBook(pages) {
-  const b = { id: newToken(), token: newToken(), at: Date.now(), cover: draft.cover, pages, status: 'wait', mode: 'auto' };
-  books.unshift(b);
-  await keep(b);
-  await step({ stage: 1, cover: null });
+
+let shots = Promise.resolve(), coming = 0; // 続けて入れても、入れた順に受け取る
+$('#shot').onchange = (e) => {
+  const files = [...e.target.files].sort((a, b) => a.lastModified - b.lastModified); // まとめて選んだ写真は撮った順に並べる
+  e.target.value = '';
+  coming += files.length;
+  for (const f of files) {
+    $('#say').textContent = '写真を受け取っています';
+    shots = shots.then(async () => {
+      const p = { id: newToken(), tray: true, at: Math.max(Date.now(), (tray.at(-1)?.at || 0) + 1), photo: await shrink(f, 3000, 0.9), kind: '', todo: true };
+      tray.push(p);
+      await keepShot(p);
+      if (!--coming) $('#say').textContent = '';
+    }).catch((err) => { coming--; $('#say').textContent = err.message; }).then(() => { drawTray(); sortShots(); });
+  }
+};
+
+let sorting = false;
+async function sortShots() {
+  if (sorting) return;
+  sorting = true;
+  let p;
+  while ((p = tray.find((x) => x.todo))) {
+    const want = p.kind;
+    try {
+      const r = await readPhoto(p.photo, want);
+      if (p.kind !== want) continue; // 読んでいる間に種類を直された
+      Object.assign(p, r, { todo: false, error: '' });
+    } catch (err) {
+      Object.assign(p, { kind: want || 'cover', lines: p.lines || [], todo: false, error: err.message });
+    }
+    if (!tray.includes(p)) continue; // 読んでいる間に消された
+    await keepShot(p);
+    drawTray();
+  }
+  sorting = false;
+}
+
+// 人が直したら、ほかの写真のいまの分け方も固めてから動かす
+function freeze() {
+  const gs = group(tray.filter((p) => p.kind));
+  gs.forEach((g) => g.forEach((p, i) => { p.join = i ? 'same' : 'new'; }));
+  line([...gs.flat(), ...tray.filter((p) => !p.kind)]);
+  return gs;
+}
+function line(order) { tray = order; tray.forEach((x, i) => { x.at = Math.max(x.at, (tray[i - 1]?.at || 0) + 1); }); } // 並び順を at にも写す
+async function rearrange(p, how) {
+  const gs = freeze(), n = gs.findIndex((g) => g.includes(p)), g = gs[n], next = g[g.indexOf(p) + 1];
+  if (how === 'split') p.join = 'new';
+  else {
+    if (p.join === 'new' && next) next.join = 'new';
+    const rest = tray.filter((x) => x !== p);
+    if (how === 'prev') { p.join = 'same'; rest.splice(rest.indexOf(gs[n - 1].at(-1)) + 1, 0, p); }
+    if (how === 'next') { const to = gs[n + 1][0]; to.join = 'same'; p.join = 'new'; rest.splice(rest.indexOf(to), 0, p); }
+    line(rest);
+  }
+  drawTray();
+  await Promise.all(tray.map(keepShot));
+}
+
+function drawTray() {
+  const known = tray.filter((p) => p.kind), rest = tray.filter((p) => !p.kind), gs = group(known), left = tray.filter((p) => p.todo).length;
+  $('#tray').hidden = !tray.length;
+  const pic = (p) => {
+    const b = el('button', { type: 'button', className: 'photo', id: 'p' + p.id }, el('img', { src: shotUrl(p), alt: '' }), el('span', { textContent: p.todo ? '読み取り中' : KIND[p.kind] }));
+    b.disabled = !p.kind;
+    b.setAttribute('aria-expanded', picked === p.id);
+    b.onclick = () => { picked = picked === p.id ? '' : p.id; drawTray(); document.getElementById('p' + p.id)?.focus(); };
+    return b;
+  };
+  $('#groups').replaceChildren(...gs.map((g, n) => {
+    const { fields: f } = assemble(g), p = g.find((x) => x.id === picked);
+    const li = el('li', {}, el('p', { className: 'guess', textContent: f.ISBN && !g.some((x) => x.kind === 'page') ? `ISBN ${f.ISBN}` : f.title || (f.ISBN ? `ISBN ${f.ISBN}` : '書名はまだ分かりません') }), el('div', { className: 'shots' }, ...g.map(pic)));
+    if (p) li.append(fixer(p, g, n, gs.length));
+    return li;
+  }), ...(rest.length ? [el('li', {}, el('div', { className: 'shots' }, ...rest.map(pic)))] : []));
+  $('#go').disabled = !!left || !!coming;
+  $('#go').textContent = left ? `読み取っています（あと${left}枚）` : `この分け方で進む（${gs.length}冊）`;
+}
+function fixer(p, g, n, count) {
+  const btn = (text, fn, cls = '') => el('button', { type: 'button', textContent: text, className: cls, onclick: fn });
+  const kinds = el('div', { className: 'acts' }, ...Object.entries(KIND).map(([k, t]) => {
+    const b = btn(t, () => { if (p.kind === k) return; Object.assign(p, { kind: k, todo: true }); keepShot(p); drawTray(); sortShots(); });
+    b.setAttribute('aria-pressed', p.kind === k);
+    return b;
+  }));
+  const moves = el('div', { className: 'acts' });
+  if (g.indexOf(p) > 0) moves.append(btn('ここから別の本', () => rearrange(p, 'split')));
+  if (n > 0) moves.append(btn('前の本に入れる', () => rearrange(p, 'prev')));
+  if (n < count - 1) moves.append(btn('次の本に入れる', () => rearrange(p, 'next')));
+  moves.append(btn('消す', async () => { freeze(); const next = g[g.indexOf(p) + 1]; if (p.join === 'new' && next) next.join = 'new'; await forget(p); drawTray(); await Promise.all(tray.map(keepShot)); }, 'plain'));
+  const box = el('div', { className: 'fix' });
+  if (p.error) box.append(el('p', { className: 'state alert', textContent: p.error }));
+  box.append(kinds, moves);
+  return box;
+}
+
+$('#go').onclick = async () => {
+  if (coming || tray.some((p) => p.todo)) return;
+  $('#go').disabled = true;
+  const gs = group(tray);
+  let at = Date.now();
+  for (const g of gs) {
+    const of = (k) => g.filter((p) => p.kind === k).map((p) => p.photo), front = of('cover')[0];
+    const b = { id: newToken(), token: newToken(), at: at++, cover: front ? await shrink(front, 1600) : null, more: of('cover').slice(1), pages: of('page'), codes: of('code'), got: g.map(({ kind, code, lines, vertical }) => ({ kind, code, lines, vertical })), status: 'wait', mode: 'auto' };
+    try { await store.put(b); } catch { full(); drawTray(); return; } // 残せなかった本の写真は消さない
+    books.unshift(b);
+    for (const p of g) await forget(p);
+  }
+  picked = '';
+  drawTray();
   render();
   pump();
-}
-let thumb = '';
-function drawShoot() {
-  const img = $('#coverThumb'), two = draft.stage === 2;
-  if (thumb) URL.revokeObjectURL(thumb);
-  thumb = draft.cover ? URL.createObjectURL(draft.cover) : '';
-  img.hidden = !thumb;
-  if (thumb) img.src = thumb; else img.removeAttribute('src');
-  $('#step1').setAttribute('aria-current', two ? 'false' : 'step');
-  $('#step2').setAttribute('aria-current', two ? 'step' : 'false');
-  $('#shotLabel span').textContent = two ? '奥付を撮る・選ぶ' : '書影を撮る・選ぶ';
-  $('#shot').multiple = two;
-  $('#none').setAttribute('aria-label', two ? '奥付はない' : '書影はない');
-  $('#back').hidden = !two;
-  $('#hint').textContent = two ? '洋書は、©やISBNのあるページを撮ってください。写真が横倒しになっても、読むときに直します。' : '';
-}
+};
 
 /* ---------- 読み取りから登録まで。一冊ずつ順に進める ---------- */
 const minor = (k) => ['ISBN', 'names', 'lookup'].includes(k); // これだけなら登録を止めない
+const blank = () => ({ title: '', creators: [], publisher: '', date: '', place: '', edition: '', series: '', seriesNumber: '', ISBN: '', language: '' });
 let busy = false;
 async function pump() {
   if (busy) return;
@@ -77,17 +156,26 @@ async function pump() {
     b.status = 'reading';
     const say = (t) => { b.note = t; renderState(b); };
     try {
-      const r = await readBook(b, b.mode, say);
-      Object.assign(b, { fields: r.fields, doubts: r.doubts, text: r.text, pages: r.pages });
-      setCover(b, r.cover);
+      if (!b.got) { // 読み直し。仕分けのときに読んだ結果があれば、それを使う
+        const r = await readBook(b, b.mode, say);
+        Object.assign(b, { got: r.got, pages: r.pages });
+        setCover(b, r.cover);
+      }
+      const r = assemble(b.got);
+      Object.assign(b, { fields: r.fields, doubts: r.doubts, text: r.text, ask: false });
+      const bare = !b.got.some((p) => p.kind === 'page') && b.got.some((p) => p.code); // 奥付はないがバーコードはある
       const lacking = Object.keys(b.doubts).some((k) => k !== 'ISBN');
       if (lacking && b.fields.ISBN && prefs.lookup === 'need') {
         say('足りないところを目録で確かめています');
         try {
           const rec = await lookup(b.fields.ISBN);
-          if (rec) Object.assign(b, merge(b.fields, b.doubts, rec));
-        } catch { b.doubts.lookup = '目録につながりませんでした。「読み直す」でもう一度試せます'; }
-      }
+          if (rec && bare) { // 書影の文字より、バーコードから引いた目録のほうが確か
+            const f = { ...blank(), ISBN: b.fields.ISBN, language: b.fields.language };
+            Object.assign(b, merge(f, doubts(f), rec));
+          } else if (rec) Object.assign(b, merge(b.fields, b.doubts, rec));
+        } catch { b.ask = true; b.doubts.lookup = '目録につながりませんでした。次に開いたときに確かめ直します'; }
+      } else if (bare && prefs.lookup === 'never') b.doubts.lookup = 'バーコードから書名を引くには、設定で図書館目録との照合を使うようにしてください';
+      if (!b.ask) b.got = null;
       if (b.key) { b.status = 'done'; b.dirty = true; } // 登録済みの本を読み直したとき
       else {
         b.status = 'check';
@@ -97,7 +185,7 @@ async function pump() {
       }
     } catch (err) {
       b.status = b.key ? 'done' : 'check';
-      b.fields ??= { title: '', creators: [], publisher: '', date: '', place: '', edition: '', series: '', seriesNumber: '', ISBN: '', language: '' };
+      b.fields ??= blank();
       b.doubts ??= doubts(b.fields);
       b.error = err.message;
     }
@@ -126,10 +214,17 @@ async function flush() {
   }
   sending = false;
 }
-addEventListener('online', flush);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) flush(); });
+// 目録につながらなかった本を、もう一度照らす。手で直した本には触らない
+function askAgain() {
+  if (navigator.onLine === false) return;
+  for (const b of books) if (b.ask && b.got && b.status === 'check') b.status = 'wait';
+  return pump();
+}
+const again = () => Promise.resolve(askAgain()).then(flush);
+addEventListener('online', again);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
 
-const keep = (b) => { const { note, ...rest } = b; return store.put(rest).catch(() => { $('#say').textContent = 'この端末に記録を残せませんでした。空き容量を確かめてください。'; }); };
+const keep = (b) => { const { note, ...rest } = b; return store.put(rest).catch(full); };
 
 async function register(b, say = () => {}, force = false) {
   const z = zotero();
@@ -193,6 +288,7 @@ function stateOf(b) {
   if (b.same) return ['同じ本がすでにZoteroにあるようです', true];
   if (b.later === 'key') return [prefs.key ? 'Zoteroの鍵が使えません。設定でつなぎ直すと、自動で登録します' : '読み取りました。設定でZoteroにつなぐと、自動で登録します', true];
   if (b.later) return ['いまはZoteroにつながりません。次に開いたときに自動で登録します'];
+  if (b.ask) return ['図書館目録につながりませんでした。次に開いたときに確かめ直します', true];
   if (!prefs.key) return ['読み取りました。登録するには、設定でZoteroにつないでください', true];
   return [Object.keys(b.doubts || {}).every(minor) ? '読み取りました。まだ登録していません' : '確かめてから登録してください', true];
 }
@@ -278,6 +374,7 @@ function form(b) {
   const f = b.fields, box = el('div');
   let upd = null;
   const touch = () => {
+    b.ask = false; b.got = null;
     if (b.status === 'done') b.dirty = true;
     b.same = null;
     keep(b);
@@ -350,9 +447,9 @@ function form(b) {
   }
   box.append(acts);
 
-  if (b.status !== 'trashed' && b.status !== 'hand' && (b.pages?.length || b.cover)) {
+  if (b.status !== 'trashed' && b.status !== 'hand' && (b.pages?.length || b.cover || b.codes?.length)) {
     const mode = el('select', { ariaLabel: '読み方' }, ...Object.entries({ auto: '自動で見分ける', yoko: '横書き', tate: '縦書き', western: '欧文' }).map(([v, t]) => el('option', { value: v, textContent: t, selected: v === b.mode })));
-    const reread = () => { Object.assign(b, { mode: mode.value, status: 'wait', error: '', same: null, later: '', copied: false }); keep(b); render(); pump(); };
+    const reread = () => { Object.assign(b, { mode: mode.value, status: 'wait', got: null, ask: false, error: '', same: null, later: '', copied: false }); keep(b); render(); pump(); };
     const file = el('input', { type: 'file', accept: 'image/*' });
     file.onchange = async () => {
       if (!file.files[0]) return;
@@ -417,13 +514,19 @@ $('#auto').onchange = (e) => store.save({ auto: e.target.checked });
 
 /* ---------- はじめ ---------- */
 const kept = await store.all().catch(() => []);
-draft = kept.find((b) => b.id === 'draft') || draft;
-books = kept.filter((b) => b.id !== 'draft').sort((a, b) => b.at - a.at);
+tray = kept.filter((p) => p.tray).sort((a, b) => a.at - b.at);
+books = kept.filter((b) => !b.tray && b.id !== 'draft').sort((a, b) => b.at - a.at);
+const draft = kept.find((b) => b.id === 'draft'); // 前の版で撮りかけだった書影
+if (draft) {
+  if (draft.cover) { const p = { id: newToken(), tray: true, at: Date.now(), photo: draft.cover, kind: '', todo: true }; tray.push(p); await keepShot(p); }
+  await store.del('draft').catch(() => {});
+}
 for (const b of books) if (b.status === 'reading') b.status = 'wait'; // 途中で閉じた分は読み直す
-drawShoot();
+drawTray();
+sortShots();
 drawAccount();
 render();
-pump().then(flush);
-if (!prefs.key && !books.length) toggleSettings(true);
+again();
+if (!prefs.key && !books.length && !tray.length) toggleSettings(true);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

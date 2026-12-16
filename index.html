@@ -43,16 +43,19 @@
 
 <main>
   <section id="shoot" aria-label="撮影">
-    <ol id="steps"><li id="step1">一　書影</li><li id="step2">二　奥付</li></ol>
-    <img id="coverThumb" alt="撮った書影" hidden>
-    <label id="shotLabel"><span></span><input type="file" id="shot" accept="image/*,android/allowCamera"></label>
-    <div id="alts"><button id="none">ない</button><button id="back" class="plain" hidden>書影に戻る</button></div>
-    <p class="note" id="hint"></p>
+    <label id="shotLabel"><span>撮る・選ぶ</span><input type="file" id="shot" accept="image/*,android/allowCamera" multiple></label>
+    <p class="note">書影でも奥付でもバーコードでも、続けて入れてください。種類を見分けて、本ごとに分けます。</p>
+    <p id="say" class="note" role="status"></p>
+  </section>
+
+  <section id="tray" aria-label="入れた写真" hidden>
+    <h2>入れた写真</h2>
+    <ol id="groups"></ol>
+    <button id="go" class="main"></button>
   </section>
 
   <section id="books" aria-label="読んだ本">
     <div id="booksHead" hidden><h2>読んだ本</h2><button id="clear" class="plain">登録済みを一覧から消す</button></div>
-    <p id="say" class="note" role="status"></p>
     <button id="sendNow" hidden>いまZoteroに送る</button>
     <details id="hand" hidden>
       <summary></summary>

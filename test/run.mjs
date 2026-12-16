@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { parseBook, parseCover, findIsbn, isbnOk, to13, yearOf, splitName } from '../js/parse.js';
+import { kindOf, group } from '../js/sort.js';
 import { toRis } from '../js/ris.js';
 import { merge, alike } from '../js/catalog.js';
 
@@ -25,6 +26,25 @@ for (const [n, cover, title, who, publisher, date, isbn] of cases) {
   assert.equal(f.date, date, n);
   assert.equal(f.ISBN ? to13(f.ISBN) : '', isbn, n);
 }
+
+// 種類の見分けと、本ごとのまとめ
+for (const n of ['a_honyaku', 'c_hakusui', 'd_hen', 'b_tate', 'e_fr_page', 'f_en_page', 'g_bunko']) assert.equal(kindOf(load(n).lines), 'page', n);
+assert.equal(kindOf(load('e_fr_cover').lines), 'cover');
+assert.equal(kindOf([]), 'cover');
+const pic = (id, kind, n, code = '') => ({ id, kind, code, lines: n ? load(n).lines : [] });
+const split = (...l) => group(l).map((g) => g.map((p) => p.id).join('')).join(' ');
+const art = (id) => pic(id, 'cover', ''); // 字の読めない書影
+const A = pic('a', 'page', 'a_honyaku'), C = pic('c', 'page', 'c_hakusui'), F = pic('f', 'page', 'e_fr_page'), T = pic('t', 'page', 'b_tate');
+assert.equal(split(art('1'), A, art('2'), C, art('3'), F), '1a 2c 3f'); // 書影から撮る
+assert.equal(split(A, pic('x', 'code', '', '9784000036375'), C, pic('y', 'code', '', '9784560003978')), 'ax cy'); // 書影なし
+assert.equal(split(F, pic('v', 'cover', 'e_fr_cover'), T), 'fv t'); // 奥付が先でも、文字が重なれば同じ本
+assert.equal(split(art('1'), A, pic('x', 'code', '', '9784560003978'), C), '1a xc'); // ISBN が違えば次の本
+assert.equal(split(art('1'), pic('x', 'code', '', '9784000036375'), A, { ...A, id: 'b' }), '1xab'); // 撮り直した奥付
+const V = { id: 'v', kind: 'cover', lines: [{ text: 'フランス革命の文化的起源' }, { text: 'ロジェ・シャルチエ 松浦義弘訳' }, { text: '岩波書店' }] };
+assert.equal(split(V, art('1'), A, C), 'va 1c'); // 離れた写真も、文字が重なれば集める
+assert.equal(split(T, C), 't c'); // 同じ出版社でも、別の本の奥付は混ぜない
+assert.equal(split(art('1'), A, art('2'), C, pic('x', 'code', '', '9784000036375')), '1ax 2c'); // ISBN が同じでも集める
+assert.equal(split(art('1'), { ...A, join: 'new' }, { ...C, join: 'same' }), '1 ac'); // 人の決めた切れ目が勝つ
 
 // 奥付のない本は書影だけで読み、自動では登録しない
 const front = parseCover(load('e_fr_cover').lines);
