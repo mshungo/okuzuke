@@ -27,7 +27,8 @@ export function overlap(a, b) {
   return hit / A.size;
 }
 
-const isbnOf = (p) => { const s = p.code || findIsbn(textOf(p)); return s ? to13(s) : ''; };
+// of は、かざして読んだ本に続けて撮った書影が持つ、その本の番号
+const isbnOf = (p) => { const s = p.code || p.of || findIsbn(textOf(p)); return s ? to13(s) : ''; };
 
 // 撮った順に見て、どの本の写真かを決める。join は人が決めた切れ目（new＝ここから別の本、same＝前と同じ本）
 export function group(photos) {

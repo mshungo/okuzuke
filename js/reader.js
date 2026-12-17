@@ -145,18 +145,19 @@ async function readPage(blob, mode, cover = false, hint = null) {
 let zx, native;
 const codeReader = () => (zx ??= ZXingWASM.prepareZXingModule({ overrides: { locateFile: (p) => at('vendor/zxing/' + p) }, fireImmediately: true }));
 const isbnIn = (l) => l.find((t) => /^97[89]/.test(t) && isbnOk(t)) || '';
-async function scan(canvas) {
-  // Android の Chrome には端末内で動く読み取り機能があり、いちばん速い
+// Android の Chrome には端末内で動く読み取り機能があり、いちばん速い
+async function byNative(canvas) {
   try {
     native ??= 'BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('ean_13') ? new BarcodeDetector({ formats: ['ean_13'] }) : false;
-    const t = native && isbnIn((await native.detect(canvas)).map((h) => h.rawValue));
-    if (t) return t;
-  } catch { native = false; }
+    return native ? isbnIn((await native.detect(canvas)).map((h) => h.rawValue)) : '';
+  } catch { native = false; return ''; }
+}
+async function byZxing(canvas, sizes) {
   try {
     await codeReader();
     const long = Math.max(canvas.width, canvas.height);
-    for (const max of [1400, 3000]) { // 小さい画像で見つかれば早い。だめなら細かく見る
-      if (max === 3000 && long <= 1400) break;
+    for (const [i, max] of sizes.entries()) {
+      if (i && long <= sizes[i - 1]) break;
       const c = long > max ? shrunk(canvas, max / long) : canvas;
       const t = isbnIn((await ZXingWASM.readBarcodes(c.getContext('2d').getImageData(0, 0, c.width, c.height), { formats: ['EAN-13'], tryHarder: true, maxNumberOfSymbols: 4 })).map((h) => h.text));
       if (t) return t;
@@ -164,6 +165,16 @@ async function scan(canvas) {
   } catch { /* 見つからないときと同じ扱い */ }
   return '';
 }
+const scan = async (canvas) => (await byNative(canvas)) || byZxing(canvas, [1400, 3000]); // 小さい画像で見つかれば早い。だめなら細かく見る
+// 映像の一こま。次々に来るので軽く済ませる。端末の機能があっても何も返さない機種があるため、ときどき zxing でも見る
+let blanks = 0;
+export async function scanFrame(canvas) {
+  const t = await byNative(canvas);
+  return t || (native && ++blanks % 6) ? t : byZxing(canvas, [1920]); // 縮めると、少し離れただけで読めなくなる
+}
+// 映像の一こまを写真として残す
+export const still = (canvas, max) => toJpeg(shrunk(canvas, Math.min(1, max / Math.max(canvas.width, canvas.height))), 0.88);
+export const warmCode = () => { codeReader().catch(() => {}); };
 
 /* ---------- 一枚 ---------- */
 // 受け取ってすぐの下見。バーコードがあれば番号まで読み、なければ種類の見当だけをつける（文字は読まない。todo が残る）

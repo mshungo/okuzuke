@@ -58,7 +58,9 @@ const X = pic('x', 'code', '', '9784000036375'), Y = pic('y', 'code', '', '97845
 assert.equal(split(raw('1', 'cover'), X, raw('2', 'page'), Y), '1x 2y'); // 書影、バーコードの順
 assert.equal(split(X, raw('1', 'cover'), Y, raw('2', 'cover')), 'x1 y2'); // バーコード、書影の順
 assert.equal(split(raw('1', 'cover'), X, raw('2', 'page'), raw('3', 'cover'), Y), '1x2 3y');
-assert.equal(split(T, C), 't c'); // 同じ出版社でも、別の本の奥付は混ぜない
+assert.equal(split(T, C), 't c');
+// かざして読んだ本の書影は、あいだに別の本があっても番号でその本に付く
+assert.equal(split(X, Y, { ...raw('1', 'cover'), of: '9784000036375' }, { ...raw('2', 'cover'), of: '9784560003978' }), 'x1 y2'); // 同じ出版社でも、別の本の奥付は混ぜない
 assert.equal(split(art('1'), A, art('2'), C, pic('x', 'code', '', '9784000036375')), '1ax 2c'); // ISBN が同じでも集める
 assert.equal(split(art('1'), { ...A, join: 'new' }, { ...C, join: 'same' }), '1 ac'); // 人の決めた切れ目が勝つ
 
