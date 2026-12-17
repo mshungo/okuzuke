@@ -22,6 +22,16 @@ export function to10(s) {
   const b = d.slice(3, 12), n = (11 - ([...b].reduce((t, c, i) => t + +c * (10 - i), 0) % 11)) % 11;
   return b + (n === 10 ? 'X' : n);
 }
+// 手で打った番号を読む。返り値は { isbn }（13桁）か、直してもらうための { why }
+export function typedIsbn(s) {
+  const t = s.normalize('NFKC').toUpperCase().replace(/ISBN(?:-?1[03](?!\d))?/g, ' '), d = t.replace(/[^\dX]/g, '');
+  const long = findIsbn(t); // 「ISBN978-… C0095 ¥1200E」のように、うしろまで貼られたとき
+  const hit = [d, d.length === 9 ? d + 'X' : ''].find(isbnOk) || (to13(long) === long.replace(/-/g, '') && long); // 数字だけの鍵盤では X が打てないので、略してよい
+  if (hit) return { isbn: to13(hit) };
+  if (d.length === 13 && !/^97[89]/.test(d)) return { why: 'ISBNは978か979で始まります。バーコードが二段なら、上の段の番号です' };
+  if (d.length === 13 || d.length === 10) return { why: '番号が合いません。見直しても同じなら、奥付を撮ってください' };
+  return { why: `ISBNは13桁か10桁です（いまは${d.length}桁）` };
+}
 export function findIsbn(text) {
   const t = text.normalize('NFKC').replace(/[‐-―−ー一]/g, '-');
   const found = [];

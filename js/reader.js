@@ -218,10 +218,11 @@ export function assemble(got) {
   return { ...r, text };
 }
 // 初めから読み直す。起こした写真（cover と pages）も一緒に返す
+// codes には写真のほか、手で打った番号（文字列）も入る
 // unsorted は、種類を下見の見当だけで決めてある本。読みながら分け直す
 export async function readBook({ cover, more = [], pages = [], codes = [], unsorted = false }, mode = 'auto', say = () => {}) {
   const got = [], as = (k) => (unsorted ? { guess: k } : { kind: k });
-  for (const b of codes) { say('バーコードを読んでいます'); got.push(await readPhoto(b, { kind: 'code' })); }
+  for (const b of codes) { if (typeof b === 'string') { got.push({ kind: 'code', code: b, lines: [], vertical: false }); continue; } say('バーコードを読んでいます'); got.push(await readPhoto(b, { kind: 'code' })); }
   for (const [i, b] of pages.entries()) {
     say(pages.length > 1 ? `奥付を読んでいます（${i + 1}／${pages.length}枚目）` : '奥付を読んでいます');
     got.push(await readPhoto(b, { ...as('page'), mode }));

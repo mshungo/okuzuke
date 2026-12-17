@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob:; manifest-src 'self'; connect-src 'self' https://api.zotero.org https://*.amazonaws.com https://ndlsearch.ndl.go.jp https://api.openbd.jp https://catalogue.bnf.fr https://openlibrary.org; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>奥付</title>
 <meta name="description" content="書影と奥付を撮ると、端末の中で読み取ってZoteroに登録します。">
 <meta name="theme-color" content="#f7f5ef" media="(prefers-color-scheme: light)">
@@ -45,7 +45,7 @@
   <section id="shoot" aria-label="撮影">
     <label id="shotLabel"><span>撮る・選ぶ</span><input type="file" id="shot" accept="image/*,android/allowCamera" multiple></label>
     <button id="openLive" type="button">かざしてバーコードを読む</button>
-    <p class="note">裏表紙のバーコードをかざすか撮ると、すぐに書誌が出ます。ない本は奥付を撮ってください。書影もいっしょに、何冊でも続けて入れられます。</p>
+    <p class="note">裏表紙のバーコードをかざすか撮ると、すぐに書誌が出ます。かざす画面では、ISBNを打って入れることもできます。番号のない本は奥付を撮ってください。書影もいっしょに、何冊でも続けて入れられます。</p>
     <p id="say" class="note" role="status"></p>
   </section>
 
@@ -81,9 +81,14 @@
     <p id="caughtBy" class="by"></p>
     <p id="liveSay" class="note"></p>
   </div>
+  <form id="typeIsbn">
+    <label for="isbn">ISBN</label>
+    <input id="isbn" inputmode="numeric" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="末尾のXは略せます">
+    <button>入れる</button>
+  </form>
   <div class="acts">
     <button id="snap" type="button" disabled>書影を撮る</button>
-    <button id="liveEnd" type="button" class="main">終わる</button>
+    <button id="liveEnd" type="button" class="main" autofocus>終わる</button>
   </div>
 </dialog>
 

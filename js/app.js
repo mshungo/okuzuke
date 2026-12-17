@@ -1,7 +1,7 @@
 import { readBook, readPhoto, glance, warm, warmCode, still, upright, assemble, shrink, turn } from './reader.js';
 import { watch, frame } from './live.js';
 import { group } from './sort.js';
-import { doubts, to13 } from './parse.js';
+import { doubts, to13, typedIsbn } from './parse.js';
 import { lookup, merge } from './catalog.js';
 import { Zotero, newToken } from './zotero.js';
 import { toRis } from './ris.js';
@@ -17,6 +17,7 @@ const setCover = (b, blob) => { if (b.cover === blob) return; b.cover = blob; if
 const urlOf = (b) => { if (!b.cover) return ''; if (!urls.has(b.id)) urls.set(b.id, URL.createObjectURL(b.cover)); return urls.get(b.id); };
 
 /* ---------- 撮影。何の写真かは問わずに受け取り、読んでから種類と本ごとに分ける ---------- */
+// 手で打った番号も、photo が null の code として同じ列に並べる
 // 写真 { id, tray, at, photo, kind, code, rec, lines, vertical, join, fixed, todo, error }。todo は、まだ字を読んでいない印。画面を閉じても残るよう、一枚ずつ端末に置く
 let tray = [], picked = '';
 const KIND = { cover: '書影', page: '奥付', code: 'バーコード' };
@@ -52,33 +53,54 @@ $('#shot').onchange = (e) => {
   }
 };
 
-/* かざして読む。eye は開いているカメラで、code はいちばん新しく読んだ本、n は読んだ冊数 */
+/* かざして読むか、番号を打つ。eye は開いている画面で、code はいちばん新しく入れた本、n は入れた冊数、seen と at はカメラに最後に映った番号と時刻、
+   hold は番号を打ったときに映っていた本、blind はカメラが使えない理由、typo は打った番号の直し方 */
 let eye = null;
 const dialog = $('#live');
-$('#openLive').hidden = !navigator.mediaDevices?.getUserMedia;
 $('#openLive').onclick = async () => {
   if (eye) return;
-  const mine = eye = { off: new AbortController(), code: '', n: 0 };
+  const mine = eye = { off: new AbortController(), code: '', n: 0, seen: '', at: 0, hold: '', blind: '', typo: '' };
   warmCode();
   $('#say').textContent = '';
+  $('#isbn').value = '';
   dialog.showModal();
   drawLive();
-  try { await watch($('#view'), mine.off.signal, caught); } catch (err) { if (eye === mine) { dialog.close(); $('#say').textContent = err.message; } }
+  try { await watch($('#view'), mine.off.signal, caught); } catch (err) { if (eye === mine) { mine.blind = err.message; drawLive(); $('#isbn').focus(); } } // カメラがなくても、番号は打てる
 };
 const shotOf = (code) => tray.find((p) => p.kind === 'code' && p.code && to13(p.code) === code);
 async function caught(code, canvas) {
   const mine = eye;
-  if (!mine || mine.code === code) return; // まだ同じ本が映っている
-  mine.code = code;
-  navigator.vibrate?.(60);
+  if (!mine) return;
+  if (canvas) {
+    const same = code === mine.hold && performance.now() - mine.at < 2000; // 番号を打ったあとも前の本が映り続けているだけなら、戻らない
+    Object.assign(mine, { seen: code, at: performance.now() });
+    if (same) return;
+    mine.hold = '';
+  }
+  if (mine.code === code) return; // まだ同じ本が映っている
+  Object.assign(mine, { code, typo: '' });
+  if (canvas) navigator.vibrate?.(60);
   if (shotOf(code)) { drawLive(); return; } // 前に読んだ本に戻った
   mine.n++;
   coming++;
   drawLive();
-  try { take({ photo: await still(canvas, 1600), kind: 'code', code, lines: [], vertical: false, todo: false }); } catch (err) { $('#say').textContent = err.message; }
+  try { take({ photo: canvas ? await still(canvas, 1600) : null, kind: 'code', code, lines: [], vertical: false, todo: false }); } catch (err) { $('#say').textContent = err.message; }
   coming--;
   drawTray();
 }
+$('#typeIsbn').onsubmit = (e) => {
+  e.preventDefault();
+  const input = $('#isbn');
+  if (!eye || !input.value.trim()) return;
+  const { isbn, why = '' } = typedIsbn(input.value);
+  eye.typo = why;
+  if (!isbn) { drawLive(); return; }
+  input.value = '';
+  if (matchMedia('(pointer: coarse)').matches) input.blur(); // 画面の鍵盤をしまって、書名を見せる
+  eye.hold = eye.seen;
+  if (eye.code === isbn) drawLive(); else caught(isbn);
+};
+$('#isbn').oninput = () => { if (eye?.typo) { eye.typo = ''; drawLive(); } };
 $('#snap').onclick = async () => {
   const of = eye?.code, c = of && frame($('#view'));
   if (!c) return;
@@ -97,10 +119,13 @@ function drawLive() {
   const p = eye.code && shotOf(eye.code), rec = p && recordOf(group(tray).find((g) => g.includes(p))), front = eye.code && tray.some((x) => x.of === eye.code);
   $('#caught').textContent = rec ? rec.title : eye.code ? `ISBN ${eye.code}` : '';
   $('#caughtBy').textContent = rec ? [rec.creators.map(who).join('、'), rec.publisher, rec.date].filter(Boolean).join('、') : '';
-  $('#liveSay').textContent = !eye.code ? '裏表紙のバーコードを映してください'
+  $('#liveSay').textContent = eye.typo || (!eye.code ? eye.blind || '裏表紙のバーコードを映してください'
     : p && !rec && !asking.has(p.id) ? (prefs.lookup === 'never' ? '番号を控えました' : p.rec === null ? '目録に載っていません。あとで奥付を撮って足してください' : '目録につながりません。あとで調べ直します')
     : !rec ? '目録を調べています。待たずに次の本へ進めます'
-    : front ? '書影を撮りました。次の本を映してください' : '次の本を映すか、表紙を映して書影を撮ってください';
+    : eye.blind ? '次の本の番号を入れてください'
+    : front ? '書影を撮りました。次の本を映してください' : '次の本を映すか、表紙を映して書影を撮ってください');
+  $('#liveSay').classList.toggle('alert', !!eye.typo);
+  $('#view').hidden = $('#snap').hidden = !!eye.blind;
   $('#snap').disabled = !p;
   $('#snap').textContent = front ? '書影を撮り直す' : '書影を撮る';
   $('#liveEnd').textContent = eye.n ? `終わる（${eye.n}冊）` : '終わる';
@@ -186,7 +211,7 @@ function drawTray() {
   const gs = group(tray), ready = gs.filter(settled), left = gs.filter((g) => !settled(g)).flat().filter((p) => p.todo || pending(p)).length;
   $('#tray').hidden = !tray.length;
   const pic = (p, _, g) => {
-    const b = el('button', { type: 'button', className: 'photo', id: 'p' + p.id }, el('img', { src: shotUrl(p), alt: '' }), el('span', { textContent: p.todo && !settled(g) ? '読み取り中' : KIND[p === likelyCover(g) ? 'cover' : p.kind] }));
+    const b = el('button', { type: 'button', className: 'photo', id: 'p' + p.id }, p.photo ? el('img', { src: shotUrl(p), alt: '' }) : el('b', { textContent: p.code }), el('span', { textContent: !p.photo ? '番号' : p.todo && !settled(g) ? '読み取り中' : KIND[p === likelyCover(g) ? 'cover' : p.kind] }));
     b.setAttribute('aria-expanded', picked === p.id);
     b.onclick = () => { picked = picked === p.id ? '' : p.id; drawTray(); document.getElementById('p' + p.id)?.focus(); };
     return b;
@@ -214,7 +239,8 @@ function fixer(p, g, n, count) {
   moves.append(btn('消す', async () => { freeze(); const next = g[g.indexOf(p) + 1]; if (p.join === 'new' && next) next.join = 'new'; await forget(p); drawTray(); await Promise.all(tray.map(keepShot)); }, 'plain'));
   const box = el('div', { className: 'fix' });
   if (p.error) box.append(el('p', { className: 'state alert', textContent: p.error }));
-  box.append(kinds, moves);
+  if (p.photo) box.append(kinds); // 打った番号に、ほかの種類はない
+  box.append(moves);
   return box;
 }
 
@@ -227,7 +253,7 @@ $('#go').onclick = async () => {
     const likely = likelyCover(g);
     if (likely) likely.kind = 'cover';
     const of = (k) => g.filter((p) => p.kind === k).map((p) => p.photo), front = of('cover')[0];
-    const b = { id: newToken(), token: newToken(), at: at++, cover: front ? await shrink(front, 1600) : null, more: of('cover').slice(1), pages: of('page'), codes: of('code'), got: g.filter((p) => !p.todo).map(({ kind, code, lines, vertical }) => ({ kind, code, lines, vertical })), rec: recordOf(g) || null, unread: g.some((p) => p.todo), askew: !!g.find((p) => p.kind === 'cover')?.todo, status: 'wait', mode: 'auto' };
+    const b = { id: newToken(), token: newToken(), at: at++, cover: front ? await shrink(front, 1600) : null, more: of('cover').slice(1), pages: of('page'), codes: g.filter((p) => p.kind === 'code').map((p) => p.photo || p.code), got: g.filter((p) => !p.todo).map(({ kind, code, lines, vertical }) => ({ kind, code, lines, vertical })), rec: recordOf(g) || null, unread: g.some((p) => p.todo), askew: !!g.find((p) => p.kind === 'cover')?.todo, status: 'wait', mode: 'auto' };
     try { await store.put(b); } catch { full(); drawTray(); return; } // 残せなかった本の写真は消さない
     books.unshift(b);
     for (const p of g) await forget(p);

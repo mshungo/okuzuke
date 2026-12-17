@@ -2,7 +2,7 @@
 import { scanFrame } from './reader.js';
 
 const WHY = {
-  NotAllowedError: 'カメラが許可されていません。ブラウザの設定でこのサイトにカメラを許すと使えます。［撮る・選ぶ］からは、そのまま入れられます',
+  NotAllowedError: 'カメラが許可されていません。ブラウザの設定でこのサイトにカメラを許すと使えます',
   NotFoundError: 'カメラが見つかりませんでした',
 };
 
@@ -20,7 +20,7 @@ export async function watch(video, signal, found) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, resizeMode: { ideal: 'none' } } }); // none は、縦横の比を合わせるために端を切り落とさせない指定
   } catch (e) { throw new Error(WHY[e.name] || 'カメラを開けませんでした。ほかのアプリが使っていないか確かめてください'); }
-  const stop = () => { stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; };
+  const stop = () => { stream.getTracks().forEach((t) => t.stop()); if (video.srcObject === stream) video.srcObject = null; };
   if (signal.aborted) return stop(); // 許可を待つ間に閉じられた
   signal.addEventListener('abort', stop, { once: true });
   const [track] = stream.getVideoTracks();

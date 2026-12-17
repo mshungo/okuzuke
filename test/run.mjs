@@ -1,7 +1,7 @@
 // パーサのテスト。node test/run.mjs
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { parseBook, parseCover, findIsbn, isbnOk, to13, to10, yearOf, splitName } from '../js/parse.js';
+import { parseBook, parseCover, findIsbn, typedIsbn, isbnOk, to13, to10, yearOf, splitName } from '../js/parse.js';
 import { kindOf, group } from '../js/sort.js';
 import { toRis } from '../js/ris.js';
 import { merge, alike, bdPeople } from '../js/catalog.js';
@@ -78,6 +78,15 @@ assert.ok(back.fields.ISBN);
 assert.equal(isbnOk('4-00-003637-2'), false);
 assert.equal(findIsbn('ISBN4-00-003637-2'), ''); // 検査数字の合わないものは採らない
 assert.equal(findIsbn('ISBN 978-4-334-1O380-4 C0095'), '978-4-334-10380-4');
+// 手で打った番号
+for (const s of ['9784000036375', '978-4-00-003637-5', '９７８４０００ー０３６３７５', 'ISBN-13: 978-4-00-003637-5', 'ISBN978-4-00-003637-5 C0095 ¥1200E', '4-00-003637-8', 'ISBN-10: 4000036378']) assert.equal(typedIsbn(s).isbn, '9784000036375', s);
+assert.equal(typedIsbn('080442957X').isbn, '9780804429573');
+assert.equal(typedIsbn('080442957').isbn, '9780804429573'); // X を略したとき
+assert.match(typedIsbn('2-903075-20-9').why, /合いません/);
+assert.match(typedIsbn('9784000036376').why, /合いません/);
+assert.match(typedIsbn('1920097030003').why, /978/);
+assert.match(typedIsbn('400003637').why, /9桁/);
+assert.match(typedIsbn('あ').why, /0桁/);
 assert.equal(yearOf('昭和四十五年三月十日 初版発行'), 1970);
 assert.equal(yearOf('令和元年五月一日'), 2019);
 assert.equal(yearOf('則和五十六年四月十日'), 1981);
